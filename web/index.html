@@ -114,10 +114,15 @@ nav [aria-current=page]{color:var(--text);box-shadow:inset 0 3px var(--vial)}
   <div class="field"><label for="s-slope">Level shown in</label><select id="s-slope"><option value="deg">Degrees</option><option value="percent">Percent</option><option value="in_ft">Inches per foot</option><option value="mm_m">mm per meter</option></select></div>
   <div class="field"><label for="s-bodyMm">Add tool length<small>To measure from the back of the case, <span class="unit"></span></small></label><input id="s-bodyMm" type="number" inputmode="decimal" step="any"></div>
   <div class="field"><label for="s-narrowBeam">Narrow distance beam<small>Fewer stray hits, shorter range</small></label><input type="checkbox" id="s-narrowBeam"></div>
+  <h2>Buttons</h2>
+  <div class="field"><label for="s-touch">Button type</label><select id="s-touch"><option value="true">Touch screws</option><option value="false">Push buttons</option></select></div>
+  <div id="touchBox"><div class="field"><label for="s-touchLevel">Touch sensitivity<small id="touchNow"></small></label><select id="s-touchLevel"><option value="5">Very high</option><option value="10">High</option><option value="15">Normal</option><option value="30">Low</option><option value="50">Very low</option></select></div>
+  <p style="margin-top:12px">Touch a screw and watch the number. It should go well past the trigger level with a finger, and stay well under it without one.</p></div>
   <h2>Screen</h2>
   <div class="field"><label for="s-brightness">Brightness</label><input id="s-brightness" type="range" min="5" max="100" step="5"></div>
   <div class="field"><label for="s-dimAfterS">Dim after</label><select id="s-dimAfterS"><option value="60">1 minute</option><option value="180">3 minutes</option><option value="600">10 minutes</option><option value="0">Never</option></select></div>
   <div class="field"><label for="s-autoRotate">Turn the picture upright</label><input type="checkbox" id="s-autoRotate"></div>
+  <div class="field"><label for="s-flip">Flip the picture<small>Use this if it is upside down. Sensor setup should be done after</small></label><input type="checkbox" id="s-flip"></div>
   <h2>Shop Wi-Fi</h2>
   <p id="wifiNow">Optional. Lets your phone stay on your normal network. The tool’s own Wi-Fi keeps working.</p>
   <div class="field"><label for="ssid">Network name</label><input id="ssid" autocomplete="off" autocapitalize="none" maxlength="32"></div>
@@ -241,6 +246,7 @@ function draw(){
   $("c-six").textContent=c.sensorDone?"Done":"Not done yet. 6 positions, about a minute";
   $("c-flip").textContent=c.levelDone?"Done":"Not done yet. 2 positions";
   $("c-distance").textContent=c.distanceDone?"Done":"Not done yet. 1 position";
+  $("touchBox").hidden=!cfg.touch;$("touchNow").textContent=`A ${S.touch[0]}%, B ${S.touch[1]}%. Triggers at ${cfg.touchLevel}%`;
   if(S.message&&S.message!==lastMsg)toast(S.message);
   lastMsg=S.message;
 }

@@ -14,6 +14,7 @@
 using namespace lh;
 int main() {
   App app;
+  app.settings.touch = false;
   app.net = {"LevelHead-4F2A", "km7r-4tzp", "192.168.4.1", ""};
   std::mt19937 rng(1);
   std::normal_distribution<float> nAcc(0, 0.0006f), nDist(0, 4);

@@ -48,8 +48,9 @@ table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:10px 8px
 <table>
 <tr><th>Part</th><th>Pin on part</th><th>Pin on board</th></tr>
 <tr><td>VL53L1X</td><td>VIN</td><td>3V3</td></tr><tr><td></td><td>GND</td><td>GND</td></tr><tr><td></td><td>SDA</td><td>IO1</td></tr><tr><td></td><td>SCL</td><td>IO2</td></tr>
-<tr><td>Button A</td><td>either side</td><td>IO4 and GND</td></tr><tr><td>Button B</td><td>either side</td><td>IO5 and GND</td></tr>
+<tr><td>Button A</td><td>touch screw</td><td>IO4</td></tr><tr><td>Button B</td><td>touch screw</td><td>IO5</td></tr>
 </table>
+<p>Put a resistor of 470 ohm to 1k in each screw wire. Push buttons from the pin to GND also work if you pick Push buttons in the phone app. The board’s BOOT button always works as button A.</p>
 <h2>Later updates</h2>
 <p>Open the phone app, go to Setup and press Check for update. The tool has to be on your shop Wi-Fi for that. Without internet, download <a href="firmware/level-head-{{VERSION}}.bin" download>the update file</a> and choose it under Install from a file.</p>
 </main></body>

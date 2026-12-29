@@ -25,6 +25,9 @@ struct Settings {
   bool narrowBeam = false;
   float bodyMm = 0;        // added to distances, to measure from the back of a case
   float knownMm = 304.8f;  // distance used for distance calibration
+  bool flip = false;       // turn the picture half way round
+  bool touch = true;       // buttons are touch screws, not push buttons
+  uint8_t touchLevel = 15;  // percent rise that counts as a finger
 };
 
 struct Calibration {
@@ -35,6 +38,9 @@ struct Calibration {
   bool sixDone = false, flatDone = false, distDone = false;
   uint8_t edgeDone = 0;  // bit per edge
 };
+
+// Same tool, with the opposite edge called "top".
+void turnHalf(Calibration& c);
 
 struct Record {
   uint32_t id = 0;
@@ -83,6 +89,8 @@ class App {
   void onAccel(const Vec3& raw, uint32_t ms);
   void onDistance(float mm, bool ok, uint32_t ms);
   void onButton(Button b, bool down, uint32_t ms);
+  // Raw touch reading, which goes up when a finger is on the screw.
+  void onTouch(Button b, uint32_t raw, uint32_t ms);
   void tick(uint32_t ms);
 
   ApiReply handleApi(const std::string& method, const std::string& path, const std::string& body);
@@ -104,6 +112,8 @@ class App {
   bool onTarget() const;
   float targetDelta() const { return reading().bevel - settings.target; }
   int screenRotation() const { return rot_; }
+  // Tilt in the directions of the picture, however it is turned.
+  void pictureTilt(float* x, float* y) const;
   bool phonePageTwo() const { return phonePage2_; }
   bool dimmed() const;
 
@@ -128,6 +138,8 @@ class App {
   void compute();
   void wake() { lastActive_ = now_; }
   void save();
+  void updateRaw(Button b, uint32_t ms);
+  void mute(Button b, uint32_t ms);
   void shortPress(Button b);
   void longPress(Button b);
   void finishSample();
@@ -139,7 +151,8 @@ class App {
   Mode mode_ = MODE_ANGLE;
   Vec3 up_ = Vec3(0, 1, 0);
   bool haveUp_ = false, still_ = false;
-  uint32_t lastAccel_ = 0, movedAt_ = 0;
+  uint32_t lastAccel_ = 0, movedAt_ = 0, joltAt_ = 0;
+  bool jolted_ = false;
   float zeroRoll_ = 0;
   bool zeroed_ = false;
   int rot_ = 0;
@@ -154,7 +167,8 @@ class App {
   Pending pending_ = P_NONE;
   uint32_t pendingAt_ = 0;
 
-  struct Btn { bool raw = false, down = false, longDone = false; uint32_t changed = 0, since = 0; } btn_[2];
+  struct Pad { float base = 0, rise = 0; int n = 0; bool down = false, muted = false; uint32_t since = 0, last = 0; } pad_[2];
+  struct Btn { bool key = false, raw = false, down = false, longDone = false, hinted = false; uint32_t changed = 0, since = 0; } btn_[2];
 
   CalKind calKind_ = CAL_NONE;
   int calStep_ = 0;

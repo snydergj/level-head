@@ -6,6 +6,7 @@
 namespace lh {
 
 static constexpr uint32_t kStillMs = 900, kPendingMs = 5000, kLongMs = 700, kDebounceMs = 25;
+static constexpr uint32_t kTouchDebounceMs = 50, kTouchMaxMs = 3000, kJoltMs = 300;
 static constexpr uint32_t kAccelSampleMs = 1200, kDistSampleMs = 2500, kSampleGiveUpMs = 8000;
 static const char* kModes[] = {"angle", "level", "distance", "phone"};
 static const char* kCals[] = {"none", "flip", "six", "distance"};
@@ -28,6 +29,18 @@ std::string slopeText(float deg, uint8_t unit, bool withUnit) {
   return b;
 }
 
+void turnHalf(Calibration& c) {
+  for (int i = 0; i < 2; i++) c.accel.sign[i] = -c.accel.sign[i];
+  c.flat.x = -c.flat.x;
+  c.flat.y = -c.flat.y;
+  for (int i = 0; i < 2; i++) {
+    float t = c.edge[i];
+    c.edge[i] = c.edge[i + 2];
+    c.edge[i + 2] = t;
+  }
+  c.edgeDone = (c.edgeDone << 2 | c.edgeDone >> 2) & 15;
+}
+
 // ---------- samples ----------
 
 void App::onAccel(const Vec3& raw, uint32_t ms) {
@@ -48,6 +61,12 @@ void App::onAccel(const Vec3& raw, uint32_t ms) {
   float k = 1 - expf(-dt / tau);
   up_ = up_ + (u - up_) * k;
   if (err > 0.015f || g < 0.85f || g > 1.15f) movedAt_ = ms;
+  if (err > 0.15f) {
+    joltAt_ = ms;
+    jolted_ = true;
+  } else if (ms - joltAt_ > kJoltMs) {
+    jolted_ = false;
+  }
   bool was = still_;
   still_ = ms - movedAt_ >= kStillMs;
   if (was && !still_) wake();
@@ -124,6 +143,16 @@ void App::compute() {
     }
   } else {
     rot_ = 0;
+  }
+}
+
+void App::pictureTilt(float* x, float* y) const {
+  *x = reading().tilt.x;
+  *y = reading().tilt.y;
+  for (int i = 0; i < rot_; i++) {
+    float t = *x;
+    *x = *y;
+    *y = -t;
   }
 }
 
@@ -211,18 +240,27 @@ void App::tick(uint32_t ms) {
   }
   for (int i = 0; i < 2; i++) {
     Btn& b = btn_[i];
-    if (b.raw != b.down && ms - b.changed >= kDebounceMs) {
+    if (b.raw != b.down && ms - b.changed >= (settings.touch ? kTouchDebounceMs : kDebounceMs)) {
       b.down = b.raw;
       if (b.down) {
         b.since = ms;
-        b.longDone = false;
+        b.longDone = b.hinted = false;
       } else if (!b.longDone) {
-        shortPress((Button)i);
+        if (settings.touch && b.hinted) longPress((Button)i);
+        else shortPress((Button)i);
       }
     }
     if (b.down && !b.longDone && ms - b.since >= kLongMs) {
-      b.longDone = true;
-      longPress((Button)i);
+      if (!settings.touch) {
+        b.longDone = true;
+        longPress((Button)i);
+      } else if (!b.hinted) {
+        // Act when the finger lifts. Steel left against a screw never gets that
+        // far, because mute() cancels the press first.
+        b.hinted = true;
+        if (calKind_ == CAL_NONE)
+          say(i == BTN_A ? "Let go to save" : mode_ == MODE_ANGLE ? "Let go to clear zero" : "Let go to start setup", kTouchMaxMs);
+      }
     }
   }
   compute();
@@ -266,10 +304,61 @@ void App::tick(uint32_t ms) {
 // ---------- buttons ----------
 
 void App::onButton(Button b, bool down, uint32_t ms) {
+  btn_[b].key = down;
+  updateRaw(b, ms);
+}
+
+void App::updateRaw(Button b, uint32_t ms) {
+  bool down = btn_[b].key || (settings.touch && pad_[b].down && !pad_[b].muted);
   if (btn_[b].raw != down) {
     btn_[b].raw = down;
     btn_[b].changed = ms;
   }
+}
+
+// Drop the press in progress and ignore this screw until nothing touches it.
+void App::mute(Button b, uint32_t ms) {
+  pad_[b].muted = true;
+  if (btn_[b].hinted) msg_[0] = 0;
+  btn_[b].longDone = true;
+  updateRaw(b, ms);
+}
+
+void App::onTouch(Button b, uint32_t raw, uint32_t ms) {
+  Pad& p = pad_[b];
+  if (!raw) return;
+  uint32_t dt = ms - p.last;
+  p.last = ms;
+  if (p.n < 16) {  // learn the untouched level at power-on
+    p.base += (raw - p.base) / ++p.n;
+    return;
+  }
+  p.rise = (raw / p.base - 1) * 100;
+  float on = settings.touchLevel, off = on * 0.6f;
+  bool was = p.down;
+  p.down = p.rise > (was ? off : on);
+  if (!p.down) {
+    // Follow damp, dust and temperature. Drop quickly when metal is taken away.
+    float tau = p.rise < 0 ? 300 : 5000;
+    p.base += (raw - p.base) * (dt < tau ? dt / tau : 1);
+    p.muted = false;
+  } else {
+    if (!was) {
+      p.since = ms;
+      if (jolted_) mute(b, ms);  // snapping onto steel, not a finger
+    }
+    Button o = b == BTN_A ? BTN_B : BTN_A;
+    if (pad_[o].down && !(p.muted && pad_[o].muted)) {
+      mute(b, ms);
+      mute(o, ms);
+    }
+    if (ms - p.since > kTouchMaxMs) {
+      mute(b, ms);
+      p.base = raw;  // whatever is resting on it is the new normal
+      p.down = false;
+    }
+  }
+  updateRaw(b, ms);
 }
 
 void App::shortPress(Button b) {
@@ -482,6 +571,9 @@ std::string App::settingsJson() const {
   d["narrowBeam"] = settings.narrowBeam;
   d["bodyMm"] = r2(settings.bodyMm);
   d["knownMm"] = r2(settings.knownMm);
+  d["flip"] = settings.flip;
+  d["touch"] = settings.touch;
+  d["touchLevel"] = settings.touchLevel;
   return dump(d);
 }
 
@@ -504,6 +596,9 @@ bool App::applySettings(const std::string& json) {
   flag("targetOn", s.targetOn);
   flag("autoRotate", s.autoRotate);
   flag("narrowBeam", s.narrowBeam);
+  flag("flip", s.flip);
+  flag("touch", s.touch);
+  num("touchLevel", 3, 80, s.touchLevel);
   num("tolerance", 0.05f, 5, s.tolerance);
   num("target", 0, 90, s.target);
   num("brightness", 5, 100, s.brightness);
@@ -541,8 +636,10 @@ std::string App::stateJson() const {
   a["onTarget"] = onTarget();
   auto l = d["level"].to<JsonObject>();
   l["flat"] = r.flat;
-  l["x"] = r2(r.tilt.x);
-  l["y"] = r2(r.tilt.y);
+  float px, py;
+  pictureTilt(&px, &py);
+  l["x"] = r2(px);
+  l["y"] = r2(py);
   l["total"] = r2(r.tilt.total);
   l["edge"] = r2(r.edgeDeg);
   auto m = d["distance"].to<JsonObject>();
@@ -558,6 +655,8 @@ std::string App::stateJson() const {
   c["sensorDone"] = cal.sixDone;
   c["levelDone"] = cal.flatDone || cal.edgeDone;
   c["distanceDone"] = cal.distDone;
+  auto tp = d["touch"].to<JsonArray>();
+  for (const Pad& p : pad_) tp.add(roundf(p.rise));
   d["historyRev"] = histRev_;
   d["settingsRev"] = setRev_;
   std::string s = dump(d);

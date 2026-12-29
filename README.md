@@ -7,8 +7,8 @@ phone can control it from its browser.
 ![Tool screens](docs/screens.png)
 ![Phone app](docs/phone.png)
 
-**Status: 0.1.0.** It compiles and passes its tests on a PC. It has not run on a real board
-yet, so expect to fix a thing or two. The pictures come from the simulator.
+**Status: 0.2.0.** It compiles and passes its tests on a PC. Testing on a real board has just
+started, and the touch screws have not been tried on one yet, so expect to fix a thing or two. The pictures come from the simulator.
 
 ## What it can and cannot do
 
@@ -35,8 +35,16 @@ The motion sensor is already on the board. Pin names are printed on the board.
 | | SDA | IO1 |
 | | SCL | IO2 |
 | | INT, SHUT | leave open |
-| Button A | either side | IO4, other side to GND |
-| Button B | either side | IO5, other side to GND |
+| Button A, touch screw | screw | IO4, through 470 ohm to 1k |
+| Button B, touch screw | screw | IO5, through 470 ohm to 1k |
+
+The buttons are countersunk screws set flush in the plastic case and sensed by touch. Keep each
+wire short, and keep the screws clear of the magnets, battery and any other metal. Put them on
+the screen face, so they do not rest on the saw. Contact that lasts over 3 seconds, or that hits
+both screws at once, is ignored. A quick brush against steel can still count as a press.
+
+Push buttons work too: wire each from its pin to GND and pick Push buttons in the phone app under
+Setup. The board's BOOT button always works as button A, which is handy before the rest is wired.
 
 Leave IO3 alone, because the chip reads it at power-up. Peel the film off the sensor window.
 If you add a battery, check its plug polarity against the board first. Battery plugs are not
@@ -61,7 +69,7 @@ who can publish to this repository can update the tool.
 | Distance | next screen | hold reading | distance setup |
 | Phone | next screen | join code / app code | sensor setup |
 
-Hold A to save a measurement. During setup, B means ready and A cancels.
+Hold A to save a measurement. With touch screws, a hold acts when you let go. During setup, B means ready and A cancels.
 
 ## Calibrate, in this order
 
@@ -100,8 +108,8 @@ To publish an update, raise the number in `VERSION` and push to `main`.
 Screen, motion sensor and power pins come from
 [Waveshare's schematic](https://files.waveshare.com/wiki/ESP32-S3-LCD-1.3/ESP32S3_1.3inch.pdf)
 and were compared with other published firmware for this board. The
-[board page](https://www.waveshare.com/wiki/ESP32-S3-LCD-1.3) lists its features. Still guesses
-until tried: which way round the picture and motion sensor sit. There is no battery gauge yet,
+[board page](https://www.waveshare.com/wiki/ESP32-S3-LCD-1.3) lists its features. Still a guess
+until tried: which way round the motion sensor sits. Sensor setup measures it. There is no battery gauge yet,
 because sources disagree on how the board measures it.
 
 ## Other people's work in here

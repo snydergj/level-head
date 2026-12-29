@@ -12,6 +12,8 @@ static int fails = 0, checks = 0;
 struct Rig {
   App app;
   uint32_t t = 0;
+  float pad[2] = {30000, 32000};
+  Rig() { app.settings.touch = false; }
   Vec3 up = Vec3(0, 1, 0);
   float dist = 500, noise = 0;
   bool distOk = true, imu = true;
@@ -23,6 +25,8 @@ struct Rig {
       t += 4;
       if (imu && t % 8 == 0) app.onAccel(chip(up) + Vec3(n(rng), n(rng), n(rng)) * noise, t);
       if (t % 52 == 0) app.onDistance(dist, distOk, t);
+      if (app.settings.touch && t % 12 == 0)
+        for (int i = 0; i < 2; i++) app.onTouch((Button)i, pad[i] * (1 + 0.004f * n(rng)), t);
       app.tick(t);
     }
   }
@@ -291,7 +295,71 @@ static void rotation() {
   r.roll(-90); CHECK(r.app.screenRotation() == 3);
 }
 
+static void touch() {
+  Rig r;
+  r.app.settings.touch = true;
+  const float A = r.pad[0], B = r.pad[1];
+  auto tap = [&](int i, uint32_t ms) { float o = r.pad[i]; r.pad[i] = o * 1.6f; r.run(ms); r.pad[i] = o; r.run(200); };
+  r.run(1000);
+  tap(0, 150);
+  CHECK(r.app.mode() == MODE_LEVEL);
+  tap(1, 150);
+  CHECK(r.app.held());
+  tap(1, 150);
+  CHECK(!r.app.held());
+  r.pad[0] = A * 1.6f; r.run(1000);
+  CHECK(r.app.records().empty());  // a long touch acts on release
+  CHECK(std::string(r.app.message()) == "Let go to save");
+  r.pad[0] = A; r.run(1500);
+  CHECK(r.app.records().size() == 1);
+  CHECK(r.app.mode() == MODE_LEVEL);
+  // One screw resting on the saw table: nothing happens, then or when lifted
+  r.pad[0] = A * 2.5f; r.run(8000);
+  CHECK(r.app.mode() == MODE_LEVEL && r.app.records().size() == 1);
+  r.pad[0] = A; r.run(2500);
+  CHECK(r.app.mode() == MODE_LEVEL && r.app.records().size() == 1);
+  tap(0, 150);
+  CHECK(r.app.mode() == MODE_DISTANCE);  // and it works again afterwards
+  // Both screws, one a moment before the other
+  r.pad[1] = B * 2; r.run(60); r.pad[0] = A * 2; r.run(300); r.pad[1] = B; r.run(100); r.pad[0] = A; r.run(500);
+  CHECK(r.app.mode() == MODE_DISTANCE && !r.app.held());
+  // Contact that comes with a knock, as when the magnets snap on
+  r.up = Vec3(0.5f, 0.8f, 0); r.run(24);
+  tap(0, 200);
+  CHECK(r.app.mode() == MODE_DISTANCE);
+  // Slow drift of 60% over 5 minutes must not press anything
+  r.run(1500);
+  for (int i = 0; i < 300; i++) { r.pad[0] = A * (1 + 0.002f * i); r.run(1000); }
+  CHECK(r.app.mode() == MODE_DISTANCE && r.app.records().size() == 1);
+  // Board button works in touch mode too
+  r.press(BTN_A); r.press(BTN_A);
+  CHECK(r.app.mode() == MODE_PHONE || r.app.mode() == MODE_ANGLE);
+}
+
+static void halfTurn() {
+  // The same real tilt must read the same after the edges are renamed
+  Rig a, b;
+  a.app.cal.edge[1] = 0.7f; a.app.cal.edgeDone = 2; a.app.cal.flat = tiltBy(0.8f, -0.5f);
+  b.app.cal = a.app.cal;
+  turnHalf(b.app.cal);
+  CHECK(b.app.cal.edgeDone == 8);
+  a.roll(92); b.roll(92);
+  NEAR(a.app.reading().edgeDeg, b.app.reading().edgeDeg, 0.01);
+  CHECK(b.app.screenRotation() == 3 && a.app.screenRotation() == 1);
+  a.up = b.up = tiltBy(2, 1); a.run(1500); b.run(1500);
+  // Both pictures are upright, so both show the bubble in the same real direction
+  // (a is a quarter turn one way, b the other, and b's screen is mounted half round)
+  float ax, ay, bx, by;
+  a.app.pictureTilt(&ax, &ay); b.app.pictureTilt(&bx, &by);
+  NEAR(ax, bx, 0.02); NEAR(ay, by, 0.02);
+  // Rolled a quarter turn clockwise, the device's top edge points to the picture's right
+  NEAR(ax, 1 + 0.5f, 0.03);
+  Calibration c = a.app.cal; turnHalf(c); turnHalf(c);
+  NEAR(c.edge[1], 0.7f, 0); CHECK(c.accel.sign[0] == a.app.cal.accel.sign[0]);
+}
+
 int main() {
+  touch(); halfTurn();
   math(); bladeAngle(); zeroWaitsForStill(); sixFace(); sixFaceRejectsWrongPose(); flipFlat(); flipEdge();
   calNeedsStill(); distance(); buttons(); history(); api(); sensorLoss(); rotation();
   printf("%d checks, %d failed\n", checks, fails);

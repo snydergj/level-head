@@ -29,16 +29,22 @@ static Preferences prefs;
 // bootloader goes back to the old one on the next restart.
 extern "C" bool verifyRollbackLater() { return true; }
 
-static constexpr uint32_t kCalMagic = 0x4C484331;  // change if Calibration changes shape
+static constexpr uint32_t kCalMagic = 0x4C484332;  // change if Calibration changes shape
 
 static void loadAll() {
   prefs.begin("levelhead");
   String s = prefs.getString("settings", "");
   if (s.length()) app.applySettings(s.c_str());
   struct { uint32_t magic; lh::Calibration c; } blob;
-  if (prefs.getBytesLength("cal") == sizeof blob && prefs.getBytes("cal", &blob, sizeof blob) == sizeof blob &&
-      blob.magic == kCalMagic)
+  bool have = prefs.getBytesLength("cal") == sizeof blob && prefs.getBytes("cal", &blob, sizeof blob) == sizeof blob;
+  if (have && blob.magic == kCalMagic) {
     app.cal = blob.c;
+  } else {
+    // Version 0.1 called the opposite edge the top. This also sets the starting
+    // guess for how the motion sensor sits, until sensor setup measures it.
+    if (have && blob.magic == 0x4C484331) app.cal = blob.c;
+    lh::turnHalf(app.cal);
+  }
   if (LittleFS.begin(true, "/littlefs", 5, "spiffs")) {
     File f = LittleFS.open("/history.bin");
     if (f) {
@@ -138,19 +144,44 @@ static void readSensors(uint32_t now) {
   }
 }
 
+// Call with appLock held.
+static void readButtons(uint32_t now) {
+  static int8_t wasTouch = -1;
+  static uint32_t lastTouch = 0;
+  bool touch = app.settings.touch, a = digitalRead(PIN_BOOT) == LOW, b = false;
+  if (touch != wasTouch) {
+    wasTouch = touch;
+    if (!touch) {
+      pinMode(PIN_BTN_A, INPUT_PULLUP);
+      pinMode(PIN_BTN_B, INPUT_PULLUP);
+      delay(1);
+    }
+  }
+  if (!touch) {
+    a |= digitalRead(PIN_BTN_A) == LOW;
+    b = digitalRead(PIN_BTN_B) == LOW;
+  } else if (now - lastTouch >= 10) {
+    lastTouch = now;
+    app.onTouch(lh::BTN_A, touchRead(PIN_BTN_A), now);
+    app.onTouch(lh::BTN_B, touchRead(PIN_BTN_B), now);
+  }
+  app.onButton(lh::BTN_A, a, now);
+  app.onButton(lh::BTN_B, b, now);
+}
+
 static void draw() {
   static uint8_t shownLight = 255;
-  static int shownRot = 0;
+  int turns;
   uint8_t light;
   {
     Lock l;
     lh::Canvas c(frame);
     lh::drawScreen(c, app);
-    shownRot = app.screenRotation();
+    turns = (app.screenRotation() + PANEL_QUARTER_TURNS + (app.settings.flip ? 2 : 0)) % 4;
     light = app.dimmed() ? 4 : app.settings.brightness;
-    if (shownRot) c.rotated(shownRot, turned);
+    if (turns) c.rotated(turns, turned);
   }
-  lcd->draw16bitRGBBitmap(0, 0, shownRot ? turned : frame, 240, 240);
+  lcd->draw16bitRGBBitmap(0, 0, turns ? turned : frame, 240, 240);
   if (light != shownLight) {
     ledcWrite(PIN_LCD_BL, light * 1023 / 100);
     shownLight = light;
@@ -161,8 +192,7 @@ void setup() {
   Serial.begin(115200);
   Serial.println("\nLevel Head " LH_VERSION);
   appLock = xSemaphoreCreateMutex();
-  pinMode(PIN_BTN_A, INPUT_PULLUP);
-  pinMode(PIN_BTN_B, INPUT_PULLUP);
+  pinMode(PIN_BOOT, INPUT_PULLUP);
 
   frame = (uint16_t*)ps_malloc(240 * 240 * 2);
   turned = (uint16_t*)ps_malloc(240 * 240 * 2);
@@ -187,8 +217,7 @@ void loop() {
   readSensors(now);
   {
     Lock l;
-    app.onButton(lh::BTN_A, digitalRead(PIN_BTN_A) == LOW, now);
-    app.onButton(lh::BTN_B, digitalRead(PIN_BTN_B) == LOW, now);
+    readButtons(now);
     app.tick(now);
   }
   if (now - lastDraw >= 66) {

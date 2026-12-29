@@ -85,8 +85,8 @@ static void drawLevel(Canvas& c, const App& a) {
   uint8_t unit = a.settings.slope;
   if (r.flat) {
     // Show the tilt the way the picture is turned.
-    float x = r.tilt.x, y = r.tilt.y, t;
-    for (int i = 0; i < a.screenRotation(); i++) { t = x; x = -y; y = t; }
+    float x, y;
+    a.pictureTilt(&x, &y);
     bool good = r.tilt.total < 0.15f;
     const float cx = 120, cy = 74, R = 64;
     c.disc(cx, cy, R, good ? kVial : kPanel);
