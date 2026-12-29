@@ -1,0 +1,675 @@
+#include "lh_app.h"
+#include <ArduinoJson.h>
+#include <stdio.h>
+#include <string.h>
+
+namespace lh {
+
+static constexpr uint32_t kStillMs = 900, kPendingMs = 5000, kLongMs = 700, kDebounceMs = 25;
+static constexpr uint32_t kAccelSampleMs = 1200, kDistSampleMs = 2500, kSampleGiveUpMs = 8000;
+static const char* kModes[] = {"angle", "level", "distance", "phone"};
+static const char* kCals[] = {"none", "flip", "six", "distance"};
+static const char* kSlopes[] = {"deg", "percent", "in_ft", "mm_m"};
+
+const char* modeName(Mode m) { return kModes[m]; }
+
+std::string slopeText(float deg, uint8_t unit, bool withUnit) {
+  char b[24];
+  float t = tanf(deg / kDeg);
+  if (unit != SLOPE_DEG && fabsf(deg) > 80) unit = SLOPE_DEG;  // tan() runs away
+  switch (unit) {
+    case SLOPE_PERCENT: snprintf(b, sizeof b, withUnit ? "%.1f%%" : "%.1f", t * 100); break;
+    case SLOPE_IN_FT: snprintf(b, sizeof b, withUnit ? "%.2f in/ft" : "%.2f", t * 12); break;
+    case SLOPE_MM_M: snprintf(b, sizeof b, withUnit ? "%.0f mm/m" : "%.0f", t * 1000); break;
+    default: snprintf(b, sizeof b, withUnit ? "%.1f\xB0" : "%.1f", deg);
+  }
+  // "-0.0" looks like a fault
+  if (b[0] == '-' && strspn(b + 1, "0.") == strcspn(b + 1, "%i m\xB0")) return b + 1;
+  return b;
+}
+
+// ---------- samples ----------
+
+void App::onAccel(const Vec3& raw, uint32_t ms) {
+  now_ = ms;
+  float dt = haveUp_ ? (float)(ms - lastAccel_) : 0;
+  lastAccel_ = ms;
+  imuOk = true;
+  Vec3 u = cal.accel.apply(raw);
+  float g = u.len();
+  if (!haveUp_) {
+    up_ = u;
+    haveUp_ = true;
+    movedAt_ = ms;
+  }
+  // Follow big moves quickly, average hard once it settles.
+  float err = (u - up_).len();
+  float tau = err > 0.05f ? 18 : err > 0.015f ? 62 : 260;
+  float k = 1 - expf(-dt / tau);
+  up_ = up_ + (u - up_) * k;
+  if (err > 0.015f || g < 0.85f || g > 1.15f) movedAt_ = ms;
+  bool was = still_;
+  still_ = ms - movedAt_ >= kStillMs;
+  if (was && !still_) wake();
+
+  if (sampling_ && (calKind_ == CAL_SIX || calKind_ == CAL_FLIP)) {
+    if (!still_) {
+      sampleN_ = 0;  // start the average again
+    } else {
+      if (sampleN_ == 0) {
+        sumRaw_ = sumUp_ = Vec3(0, 0, 0);
+        sampleStart_ = ms;
+      }
+      sumRaw_ = sumRaw_ + raw;
+      sumUp_ = sumUp_ + u;
+      sampleN_++;
+      if (ms - sampleStart_ >= kAccelSampleMs) finishSample();
+    }
+  }
+}
+
+void App::onDistance(float mm, bool ok, uint32_t ms) {
+  now_ = ms;
+  tofOk = true;
+  if (!ok) return;
+  float m = med_.push(mm);
+  if (!haveDist_ || fabsf(m - distFilt_) > 60) distFilt_ = m;
+  else distFilt_ += (m - distFilt_) * 0.15f;
+  haveDist_ = true;
+  distAt_ = ms;
+  if (sampling_ && calKind_ == CAL_DIST) {
+    if (sampleN_ == 0) {
+      sumDist_ = 0;
+      minDist_ = maxDist_ = mm;
+      sampleStart_ = ms;
+    }
+    sumDist_ += mm;
+    if (mm < minDist_) minDist_ = mm;
+    if (mm > maxDist_) maxDist_ = mm;
+    sampleN_++;
+    if (ms - sampleStart_ >= kDistSampleMs) finishSample();
+  }
+}
+
+void App::compute() {
+  Reading r;
+  float roll = rollDeg(up_);
+  Vec3 u = up_.unit();
+  r.upright = haveUp_ && fabsf(u.z) < 0.5f;
+  r.fromTable = foldedAngle(roll - zeroRoll_);
+  r.bevel = 90 - r.fromTable;
+  r.onTable = zeroed_ && r.fromTable < 5;
+  r.flat = fabsf(u.z) > 0.7f;
+  if (r.flat) {
+    // Screen down also works: the calibrated normal is simply reversed.
+    r.tilt = flatTilt(u, u.z > 0 ? cal.flat : cal.flat * -1);
+  } else {
+    int e;
+    float t = edgeTilt(roll, &e);
+    r.edgeDeg = t - cal.edge[e];
+  }
+  r.distValid = haveDist_ && now_ - distAt_ < 700;
+  r.mm = distFilt_ + cal.distOffset + settings.bodyMm;
+  if (r.mm < 0) r.mm = 0;
+  live_ = r;
+
+  if (calKind_ == CAL_SIX) {
+    rot_ = 0;  // "top edge" must mean the real top edge
+  } else if (settings.autoRotate) {
+    // Turn the picture only when well past the diagonal, and never while lying flat.
+    if (haveUp_ && fabsf(u.z) < 0.8f && fabsf(wrap180(roll - rot_ * 90)) > 55) {
+      int e;
+      edgeTilt(roll, &e);
+      rot_ = e;
+    }
+  } else {
+    rot_ = 0;
+  }
+}
+
+bool App::onTarget() const {
+  const Reading& r = reading();
+  return settings.targetOn && mode_ == MODE_ANGLE && imuOk && r.upright && !r.onTable &&
+         fabsf(r.bevel - settings.target) <= settings.tolerance + 1e-4f;
+}
+
+bool App::dimmed() const {
+  return settings.dimAfterS && calKind_ == CAL_NONE && now_ - lastActive_ > settings.dimAfterS * 1000u;
+}
+
+// ---------- actions ----------
+
+void App::say(const char* m, uint32_t forMs) {
+  snprintf(msg_, sizeof msg_, "%s", m);
+  msgUntil_ = now_ + forMs;
+}
+const char* App::message() const { return msg_[0] && (int32_t)(msgUntil_ - now_) > 0 ? msg_ : ""; }
+
+void App::setMode(Mode m) {
+  mode_ = m;
+  held_ = false;
+  pending_ = P_NONE;
+  phonePage2_ = false;
+  wake();
+}
+void App::requestZero() {
+  held_ = false;
+  pending_ = P_ZERO;
+  pendingAt_ = now_;
+  wake();
+}
+void App::clearZero() {
+  zeroed_ = false;
+  zeroRoll_ = 0;
+  say("Zero cleared");
+}
+void App::toggleHold() {
+  if (!held_) {
+    if (mode_ == MODE_PHONE) return;
+    if (mode_ == MODE_DISTANCE && !live_.distValid) return say("Nothing to hold yet");
+    if (mode_ == MODE_ANGLE && !live_.upright) return say("Stand it upright first");
+    heldReading_ = live_;
+  }
+  held_ = !held_;
+  wake();
+}
+void App::requestSave() {
+  if (mode_ == MODE_PHONE) return;
+  pending_ = P_SAVE;
+  pendingAt_ = now_;
+  wake();
+}
+
+void App::save() {
+  const Reading& r = reading();
+  Record rec;
+  rec.id = nextId_++;
+  rec.uptime = now_ / 1000;
+  rec.time = clockBase_ ? clockBase_ + rec.uptime : 0;
+  rec.mode = mode_;
+  if (mode_ == MODE_ANGLE) {
+    rec.a = r.bevel;
+    rec.flags = zeroed_;
+  } else if (mode_ == MODE_LEVEL) {
+    rec.flags = r.flat;
+    rec.a = r.flat ? r.tilt.x : r.edgeDeg;
+    rec.b = r.flat ? r.tilt.y : 0;
+  } else {
+    rec.a = r.mm;
+  }
+  if (recs_.size() >= kMaxRecords) recs_.erase(recs_.begin());
+  recs_.push_back(rec);
+  historyDirty = true;
+  histRev_++;
+  say("Saved");
+}
+
+void App::tick(uint32_t ms) {
+  now_ = ms;
+  if (haveUp_ && ms - lastAccel_ > 1000) {
+    imuOk = haveUp_ = still_ = false;
+  }
+  for (int i = 0; i < 2; i++) {
+    Btn& b = btn_[i];
+    if (b.raw != b.down && ms - b.changed >= kDebounceMs) {
+      b.down = b.raw;
+      if (b.down) {
+        b.since = ms;
+        b.longDone = false;
+      } else if (!b.longDone) {
+        shortPress((Button)i);
+      }
+    }
+    if (b.down && !b.longDone && ms - b.since >= kLongMs) {
+      b.longDone = true;
+      longPress((Button)i);
+    }
+  }
+  compute();
+
+  if (pending_ != P_NONE) {
+    // Pressing a button nudges the tool, so wait until it has been still again.
+    bool needsStill = !held_ && mode_ != MODE_DISTANCE;
+    bool settled = still_ && ms - pendingAt_ >= kStillMs;
+    const char* bad = nullptr;
+    if (!held_ && mode_ == MODE_ANGLE && !live_.upright) bad = "Stand it upright first";
+    if (!held_ && mode_ == MODE_DISTANCE && !live_.distValid) bad = "No distance reading";
+    if (!imuOk && needsStill) bad = "Motion sensor not found";
+    if (bad) {
+      pending_ = P_NONE;
+      say(bad);
+    } else if (!needsStill || settled) {
+      Pending p = pending_;
+      pending_ = P_NONE;
+      if (p == P_ZERO) {
+        zeroRoll_ = rollDeg(up_);
+        zeroed_ = true;
+        compute();  // the screen itself says "Zeroed" while on the table
+      } else {
+        save();
+      }
+    } else if (ms - pendingAt_ > kPendingMs) {
+      pending_ = P_NONE;
+      say("Keep it still, then try again");
+    }
+  }
+
+  if (sampling_ && sampleN_ == 0 && ms - sampleStart_ > kSampleGiveUpMs) {
+    sampling_ = false;
+    say(calKind_ == CAL_DIST ? "No distance reading" : "Keep it still, then try again");
+  } else if (sampling_ && calKind_ == CAL_DIST && ms - sampleStart_ > kSampleGiveUpMs) {
+    sampling_ = false;
+    say("Lost the target. Try again");
+  }
+}
+
+// ---------- buttons ----------
+
+void App::onButton(Button b, bool down, uint32_t ms) {
+  if (btn_[b].raw != down) {
+    btn_[b].raw = down;
+    btn_[b].changed = ms;
+  }
+}
+
+void App::shortPress(Button b) {
+  bool wasDim = dimmed();
+  wake();
+  if (wasDim) return;  // the first press only wakes the screen
+  if (calKind_ != CAL_NONE) return b == BTN_A ? calCancel() : calNext();
+  if (b == BTN_A) return setMode((Mode)((mode_ + 1) % MODE_COUNT));
+  switch (mode_) {
+    case MODE_ANGLE: return requestZero();
+    case MODE_PHONE: phonePage2_ = !phonePage2_; return;
+    default: return toggleHold();
+  }
+}
+
+void App::longPress(Button b) {
+  wake();
+  if (calKind_ != CAL_NONE) return;
+  if (b == BTN_A) return requestSave();
+  switch (mode_) {
+    case MODE_ANGLE: return clearZero();
+    case MODE_LEVEL: return startCal(CAL_FLIP);
+    case MODE_DISTANCE: return startCal(CAL_DIST);
+    default: return startCal(CAL_SIX);
+  }
+}
+
+// ---------- calibration ----------
+
+int App::calSteps() const { return calKind_ == CAL_SIX ? 6 : calKind_ == CAL_FLIP ? 2 : 1; }
+
+float App::calProgress() const {
+  if (!sampling_ || sampleN_ == 0) return 0;
+  float p = (float)(now_ - sampleStart_) / (calKind_ == CAL_DIST ? kDistSampleMs : kAccelSampleMs);
+  return p > 1 ? 1 : p;
+}
+
+std::string App::calPrompt() const {
+  static const char* six[] = {"Stand it with the RIGHT edge up", "Stand it with the LEFT edge up",
+                              "Stand it with the TOP edge up",   "Stand it with the BOTTOM edge up",
+                              "Lay it flat, screen UP",          "Lay it flat, screen DOWN"};
+  if (calKind_ == CAL_SIX) return six[calStep_];
+  if (calKind_ == CAL_FLIP)
+    return calStep_ == 0 ? "Set it on a flat surface, the way you will use it"
+                         : "Turn it end for end on the same spot";
+  if (calKind_ == CAL_DIST) {
+    char b[80];
+    if (settings.metric) snprintf(b, sizeof b, "Set it %.0f mm from a flat wall", settings.knownMm);
+    else snprintf(b, sizeof b, "Set it %.2f in from a flat wall", settings.knownMm / 25.4f);
+    return b;
+  }
+  return "";
+}
+
+void App::startCal(CalKind k) {
+  if (k == CAL_NONE) return calCancel();
+  if (k == CAL_DIST ? !tofOk : !imuOk)
+    return say(k == CAL_DIST ? "Distance sensor not found" : "Motion sensor not found");
+  held_ = false;
+  pending_ = P_NONE;
+  msg_[0] = 0;
+  calKind_ = k;
+  calStep_ = 0;
+  sampling_ = false;
+  if (k == CAL_FLIP) mode_ = MODE_LEVEL;
+  if (k == CAL_DIST) mode_ = MODE_DISTANCE;
+  wake();
+}
+
+void App::calCancel() {
+  if (calKind_ != CAL_NONE) say("Calibration cancelled. Nothing changed");
+  calKind_ = CAL_NONE;
+  sampling_ = false;
+}
+
+void App::calNext() {
+  if (calKind_ == CAL_NONE || sampling_) return;
+  sampling_ = true;
+  sampleN_ = 0;
+  sampleStart_ = now_;
+  movedAt_ = now_;
+  still_ = false;
+  msg_[0] = 0;
+  wake();
+}
+
+void App::failCal(const char* why) {
+  calKind_ = CAL_NONE;
+  say(why, 5000);
+}
+
+void App::finishSample() {
+  sampling_ = false;
+  wake();
+  if (calKind_ == CAL_DIST) {
+    float mean = sumDist_ / sampleN_, off = settings.knownMm - settings.bodyMm - mean;
+    if (maxDist_ - minDist_ > 60) return failCal("Reading jumped around. Not changed");
+    if (fabsf(off) > 80) return failCal("Too far off. Check the distance");
+    cal.distOffset = off;
+    cal.distDone = calDirty = true;
+    calKind_ = CAL_NONE;
+    return say("Distance calibrated");
+  }
+  float k = 1.0f / sampleN_;
+  if (calKind_ == CAL_SIX) {
+    six_[calStep_] = sumRaw_ * k;
+    if (++calStep_ < 6) return;
+    AccelCal a;
+    calStep_ = 5;
+    if (!solveSixFace(six_, &a)) return failCal("Positions did not match. Not changed");
+    // Surface offsets were measured with the old numbers, so they no longer apply.
+    cal.accel = a;
+    cal.flat = Vec3(0, 0, 1);
+    for (float& e : cal.edge) e = 0;
+    cal.edgeDone = 0;
+    cal.flatDone = false;
+    cal.sixDone = calDirty = true;
+    zeroed_ = false;
+    zeroRoll_ = 0;
+    haveUp_ = false;
+    calKind_ = CAL_NONE;
+    return say("Sensor calibrated");
+  }
+  Vec3 u = (sumUp_ * k).unit();
+  if (calStep_ == 0) {
+    flip1_ = u;
+    calStep_ = 1;
+    return;
+  }
+  bool flat1 = fabsf(flip1_.z) > 0.7f, flat2 = fabsf(u.z) > 0.7f;
+  if (flat1 != flat2) return failCal("Keep the same side down. Not changed");
+  if (flat1) {
+    if (flip1_.z * u.z < 0) return failCal("Keep the same side down. Not changed");
+    Vec3 n = (flip1_ + u).unit();
+    if (n.z < 0) n = n * -1;
+    if (n.z < cosf(5 / kDeg)) return failCal("More than 5\xB0 off. Not changed");
+    cal.flat = n;
+    cal.flatDone = true;
+  } else {
+    int e1, e2;
+    float t1 = edgeTilt(rollDeg(flip1_), &e1), t2 = edgeTilt(rollDeg(u), &e2);
+    if (e1 != e2) return failCal("Keep the same side down. Not changed");
+    float off = (t1 + t2) / 2;
+    if (fabsf(off) > 5) return failCal("More than 5\xB0 off. Not changed");
+    cal.edge[e1] = off;
+    cal.edgeDone |= 1 << e1;
+  }
+  calDirty = true;
+  calKind_ = CAL_NONE;
+  say("Level calibrated");
+}
+
+// ---------- history ----------
+
+void App::setClock(uint32_t t) {
+  if (t < 1600000000u) return;
+  clockBase_ = t - now_ / 1000;
+  for (Record& r : recs_)
+    if (!r.time && r.id >= firstIdThisBoot_) {
+      r.time = clockBase_ + r.uptime;
+      historyDirty = true;
+      histRev_++;
+    }
+}
+
+static const char kMagic[4] = {'L', 'H', 'R', '1'};
+
+std::string App::packHistory() const {
+  std::string s(kMagic, 4);
+  s.append((const char*)&nextId_, 4);
+  for (const Record& r : recs_) s.append((const char*)&r, sizeof r);
+  return s;
+}
+
+bool App::unpackHistory(const std::string& s) {
+  if (s.size() < 8 || memcmp(s.data(), kMagic, 4) || (s.size() - 8) % sizeof(Record)) return false;
+  size_t n = (s.size() - 8) / sizeof(Record);
+  if (n > kMaxRecords) return false;
+  recs_.assign(n, Record());
+  memcpy(&nextId_, s.data() + 4, 4);
+  for (size_t i = 0; i < n; i++) {
+    memcpy((void*)&recs_[i], s.data() + 8 + i * sizeof(Record), sizeof(Record));
+    recs_[i].label[sizeof recs_[i].label - 1] = 0;
+    if (recs_[i].mode >= MODE_PHONE) recs_[i].mode = MODE_ANGLE;
+  }
+  firstIdThisBoot_ = nextId_;
+  return true;
+}
+
+// ---------- phone API ----------
+
+static std::string dump(const JsonDocument& d) {
+  std::string s;
+  serializeJson(d, s);
+  return s;
+}
+static float r2(float v) { return roundf(v * 100) / 100; }
+
+std::string App::settingsJson() const {
+  JsonDocument d;
+  d["metric"] = settings.metric;
+  d["slope"] = kSlopes[settings.slope];
+  d["fromTable"] = settings.fromTable;
+  d["tolerance"] = r2(settings.tolerance);
+  d["target"] = r2(settings.target);
+  d["targetOn"] = settings.targetOn;
+  d["brightness"] = settings.brightness;
+  d["autoRotate"] = settings.autoRotate;
+  d["dimAfterS"] = settings.dimAfterS;
+  d["narrowBeam"] = settings.narrowBeam;
+  d["bodyMm"] = r2(settings.bodyMm);
+  d["knownMm"] = r2(settings.knownMm);
+  return dump(d);
+}
+
+bool App::applySettings(const std::string& json) {
+  JsonDocument d;
+  if (deserializeJson(d, json) || !d.is<JsonObject>()) return false;
+  Settings s = settings;
+  bool ok = true;
+  auto flag = [&](const char* k, bool& v) {
+    if (d[k].isNull()) return;
+    if (d[k].is<bool>()) v = d[k]; else ok = false;
+  };
+  auto num = [&](const char* k, float lo, float hi, auto& v) {
+    if (d[k].isNull()) return;
+    float f = d[k] | NAN;
+    if (f >= lo && f <= hi) v = f; else ok = false;
+  };
+  flag("metric", s.metric);
+  flag("fromTable", s.fromTable);
+  flag("targetOn", s.targetOn);
+  flag("autoRotate", s.autoRotate);
+  flag("narrowBeam", s.narrowBeam);
+  num("tolerance", 0.05f, 5, s.tolerance);
+  num("target", 0, 90, s.target);
+  num("brightness", 5, 100, s.brightness);
+  num("dimAfterS", 0, 3600, s.dimAfterS);
+  num("bodyMm", 0, 500, s.bodyMm);
+  num("knownMm", 50, 3000, s.knownMm);
+  if (!d["slope"].isNull()) {
+    const char* v = d["slope"] | "";
+    int i = 0;
+    while (i < SLOPE_COUNT && strcmp(v, kSlopes[i])) i++;
+    if (i < SLOPE_COUNT) s.slope = i; else ok = false;
+  }
+  if (!ok) return false;
+  settings = s;
+  settingsDirty = true;
+  setRev_++;
+  return true;
+}
+
+std::string App::stateJson() const {
+  JsonDocument d;
+  const Reading& r = reading();
+  d["mode"] = kModes[mode_];
+  d["held"] = held_;
+  d["zeroed"] = zeroed_;
+  d["still"] = still_;
+  d["imu"] = imuOk;
+  d["tof"] = tofOk;
+  d["message"] = message();
+  auto a = d["angle"].to<JsonObject>();
+  a["upright"] = r.upright;
+  a["fromTable"] = r2(r.fromTable);
+  a["bevel"] = r2(r.bevel);
+  a["onTable"] = r.onTable;
+  a["onTarget"] = onTarget();
+  auto l = d["level"].to<JsonObject>();
+  l["flat"] = r.flat;
+  l["x"] = r2(r.tilt.x);
+  l["y"] = r2(r.tilt.y);
+  l["total"] = r2(r.tilt.total);
+  l["edge"] = r2(r.edgeDeg);
+  auto m = d["distance"].to<JsonObject>();
+  m["valid"] = r.distValid;
+  m["mm"] = roundf(r.mm);
+  auto c = d["cal"].to<JsonObject>();
+  c["kind"] = kCals[calKind_];
+  c["step"] = calStep_ + 1;
+  c["steps"] = calSteps();
+  c["busy"] = sampling_;
+  c["progress"] = r2(calProgress());
+  c["prompt"] = calPrompt();
+  c["sensorDone"] = cal.sixDone;
+  c["levelDone"] = cal.flatDone || cal.edgeDone;
+  c["distanceDone"] = cal.distDone;
+  d["historyRev"] = histRev_;
+  d["settingsRev"] = setRev_;
+  std::string s = dump(d);
+  // The one non-ASCII character in messages is a Latin-1 degree sign; JSON needs UTF-8.
+  std::string o;
+  for (char ch : s) {
+    if (ch == '\xB0') o += "\xC2\xB0";
+    else o += ch;
+  }
+  return o;
+}
+
+std::string App::historyJson() const {
+  JsonDocument d;
+  auto arr = d["records"].to<JsonArray>();
+  for (const Record& r : recs_) {
+    auto o = arr.add<JsonObject>();
+    o["id"] = r.id;
+    o["time"] = r.time;
+    o["mode"] = kModes[r.mode];
+    if (r.mode == MODE_ANGLE) {
+      o["bevel"] = r2(r.a);
+      o["zeroed"] = (bool)r.flags;
+    } else if (r.mode == MODE_LEVEL) {
+      o["flat"] = (bool)r.flags;
+      o["x"] = r2(r.a);
+      o["y"] = r2(r.b);
+    } else {
+      o["mm"] = roundf(r.a);
+    }
+    o["label"] = r.label;
+  }
+  return dump(d);
+}
+
+ApiReply App::handleApi(const std::string& method, const std::string& path, const std::string& body) {
+  auto err = [](int code, const char* m) { return ApiReply{code, std::string("{\"error\":\"") + m + "\"}"}; };
+  bool get = method == "GET", post = method == "POST";
+  if (!get && !post) return err(405, "Method not allowed");
+  if (get) {
+    if (path == "/api/state") return {200, stateJson()};
+    if (path == "/api/settings") return {200, settingsJson()};
+    if (path == "/api/history") return {200, historyJson()};
+    return err(404, "Not found");
+  }
+  if (path == "/api/settings") {
+    if (!applySettings(body)) return err(400, "Invalid setting");
+    wake();
+    return {200, settingsJson()};
+  }
+  JsonDocument d;
+  if (deserializeJson(d, body)) return err(400, "Invalid JSON");
+  if (path == "/api/clock") {
+    setClock(d["time"] | 0u);
+    return {200, "{}"};
+  }
+  if (path == "/api/history") {
+    uint32_t id = d["id"] | 0u;
+    if (d["clear"] | false) {
+      recs_.clear();
+    } else {
+      size_t i = 0;
+      while (i < recs_.size() && recs_[i].id != id) i++;
+      if (i == recs_.size()) return err(404, "No such measurement");
+      if (d["delete"] | false) {
+        recs_.erase(recs_.begin() + i);
+      } else if (d["label"].is<const char*>()) {
+        std::string s = d["label"].as<const char*>();
+        size_t max = sizeof recs_[i].label - 1;
+        if (s.size() > max) {
+          while (max && ((uint8_t)s[max] & 0xC0) == 0x80) max--;  // keep UTF-8 whole
+          s.resize(max);
+        }
+        memset(recs_[i].label, 0, sizeof recs_[i].label);
+        memcpy(recs_[i].label, s.data(), s.size());
+      } else {
+        return err(400, "Nothing to do");
+      }
+    }
+    historyDirty = true;
+    histRev_++;
+    return {200, historyJson()};
+  }
+  if (path == "/api/command") {
+    std::string c = d["command"] | "";
+    wake();
+    bool busy = calKind_ != CAL_NONE;
+    if (c == "calibrate") {
+      const char* k = d["kind"] | "";
+      int i = 1;
+      while (i < 4 && strcmp(k, kCals[i])) i++;
+      if (i == 4) return err(400, "Unknown calibration");
+      startCal((CalKind)i);
+    } else if (c == "next") calNext();
+    else if (c == "cancel") calCancel();
+    else if (busy) return err(409, "Finish or cancel the calibration first");
+    else if (c == "mode") {
+      const char* k = d["mode"] | "";
+      int i = 0;
+      while (i < MODE_COUNT && strcmp(k, kModes[i])) i++;
+      if (i == MODE_COUNT) return err(400, "Unknown mode");
+      setMode((Mode)i);
+    } else if (c == "zero") {
+      if (mode_ != MODE_ANGLE) setMode(MODE_ANGLE);
+      requestZero();
+    } else if (c == "clearZero") clearZero();
+    else if (c == "hold") toggleHold();
+    else if (c == "save") requestSave();
+    else return err(400, "Unknown command");
+    return {200, stateJson()};
+  }
+  return err(404, "Not found");
+}
+
+}  // namespace lh

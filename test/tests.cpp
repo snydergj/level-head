@@ -1,0 +1,299 @@
+#include <cstdio>
+#include <functional>
+#include <random>
+#include "lh_app.h"
+using namespace lh;
+
+static int fails = 0, checks = 0;
+#define CHECK(c) do { checks++; if (!(c)) { fails++; printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); } } while (0)
+#define NEAR(a, b, tol) do { checks++; float _a = (a), _b = (b); if (!(fabsf(_a - _b) <= (tol))) { fails++; printf("FAIL %s:%d  %s = %.3f, expected %.3f\n", __FILE__, __LINE__, #a, _a, _b); } } while (0)
+
+// Turns true "up" into what an imperfect, rotated chip would report.
+struct Rig {
+  App app;
+  uint32_t t = 0;
+  Vec3 up = Vec3(0, 1, 0);
+  float dist = 500, noise = 0;
+  bool distOk = true, imu = true;
+  std::function<Vec3(Vec3)> chip = [](Vec3 v) { return v; };
+  std::mt19937 rng{7};
+  std::normal_distribution<float> n{0, 1};
+  void run(uint32_t ms) {
+    for (uint32_t e = t + ms; t < e;) {
+      t += 4;
+      if (imu && t % 8 == 0) app.onAccel(chip(up) + Vec3(n(rng), n(rng), n(rng)) * noise, t);
+      if (t % 52 == 0) app.onDistance(dist, distOk, t);
+      app.tick(t);
+    }
+  }
+  void press(Button b, uint32_t ms = 100) { app.onButton(b, true, t); run(ms); app.onButton(b, false, t); run(60); }
+  void roll(float deg) { up = Vec3(-sinf(deg / kDeg), cosf(deg / kDeg), 0); run(1500); }
+  std::string post(const char* p, const char* b, int want = 200) { auto r = app.handleApi("POST", p, b); CHECK(r.status == want); return r.body; }
+};
+
+static void math() {
+  NEAR(rollDeg({0, 1, 0}), 0, 0.01);
+  NEAR(rollDeg({-1, 0, 0}), 90, 0.01);
+  NEAR(foldedAngle(135), 45, 0.01);
+  NEAR(foldedAngle(-30), 30, 0.01);
+  NEAR(foldedAngle(359), 1, 0.01);
+  int w, e;
+  inchFraction(25.4f * 23.625f, &w, &e); CHECK(w == 23 && e == 5);
+  inchFraction(25.4f * 11.99f, &w, &e); CHECK(w == 12 && e == 0);
+  CHECK(slopeText(-0.01f, SLOPE_DEG, true) == "0.0\xB0");
+  CHECK(slopeText(-0.01f, SLOPE_IN_FT, true) == "0.00 in/ft");
+  CHECK(slopeText(-1.5f, SLOPE_DEG, true) == "-1.5\xB0");
+  CHECK(slopeText(45, SLOPE_PERCENT, true) == "100.0%");
+  CHECK(slopeText(1.193489f, SLOPE_IN_FT, false) == "0.25");
+}
+
+static void bladeAngle() {
+  Rig r;
+  r.noise = 0.0006f;
+  r.roll(3);  // the saw itself is on a sloping floor
+  r.press(BTN_B);
+  r.run(1500);
+  CHECK(r.app.zeroed());
+  NEAR(r.app.reading().fromTable, 0, 0.1);
+  CHECK(r.app.reading().onTable);
+  for (float bevel : {0.f, 22.5f, 30.f, 45.f}) {
+    r.roll(3 + 90 - bevel);
+    NEAR(r.app.reading().bevel, bevel, 0.1);
+    r.roll(3 - 90 + bevel);  // other side of the blade
+    NEAR(r.app.reading().bevel, bevel, 0.1);
+  }
+  r.post("/api/settings", "{\"target\":45,\"targetOn\":true}");
+  CHECK(r.app.onTarget());
+  r.roll(3 + 90 - 44);
+  CHECK(!r.app.onTarget());
+  // Leaning back a few degrees must barely matter
+  float a = 48 / kDeg, lean = 5 / kDeg;
+  r.up = Vec3(-sinf(a) * cosf(lean), cosf(a) * cosf(lean), sinf(lean));
+  r.run(1500);
+  NEAR(r.app.reading().bevel, 45, 0.1);
+  r.up = Vec3(0, 0, 1);
+  r.run(1500);
+  CHECK(!r.app.reading().upright);
+  r.press(BTN_B);
+  r.run(100);
+  CHECK(std::string(r.app.message()) == "Stand it upright first");
+  CHECK(r.app.zeroed());
+}
+
+static void zeroWaitsForStill() {
+  Rig r;
+  r.run(1000);
+  r.press(BTN_B);
+  for (int i = 0; i < 20; i++) { r.up = Vec3(i % 2 ? .2f : -.2f, 1, 0).unit(); r.run(50); }
+  CHECK(!r.app.zeroed());
+  r.roll(10);
+  CHECK(r.app.zeroed());
+  NEAR(r.app.reading().fromTable, 0, 0.1);
+  r.press(BTN_B, 900);
+  CHECK(!r.app.zeroed());
+}
+
+static Vec3 tiltBy(float x, float y) { return Vec3(tanf(x / kDeg), tanf(y / kDeg), 1).unit(); }
+
+static void sixFace() {
+  Rig r;
+  // Chip mounted a quarter turn round, with offsets and gain errors.
+  r.chip = [](Vec3 v) { return Vec3(v.y * 1.02f + 0.03f, -v.x * 0.99f - 0.04f, v.z * 1.01f + 0.05f); };
+  r.run(500);
+  r.post("/api/command", "{\"command\":\"calibrate\",\"kind\":\"six\"}");
+  // Each pose is deliberately a couple of degrees off
+  Vec3 poses[6] = {{1, .03f, .02f}, {-1, .02f, -.03f}, {.03f, 1, 0}, {-.02f, -1, .03f}, {.03f, .02f, 1}, {.02f, -.03f, -1}};
+  for (Vec3 p : poses) {
+    CHECK(r.app.calKind() == CAL_SIX);
+    r.up = p.unit();
+    r.run(1000);
+    r.press(BTN_B);
+    r.run(2500);
+  }
+  CHECK(r.app.calKind() == CAL_NONE);
+  CHECK(r.app.cal.sixDone && r.app.calDirty);
+  r.app.setMode(MODE_LEVEL);
+  r.up = tiltBy(1, -2);
+  r.run(2000);
+  NEAR(r.app.reading().tilt.x, 1, 0.07);
+  NEAR(r.app.reading().tilt.y, -2, 0.07);
+  r.roll(30);
+  NEAR(rollDeg(r.app.cal.accel.apply(r.chip(r.up))), 30, 0.07);
+}
+
+static void sixFaceRejectsWrongPose() {
+  Rig r;
+  r.run(500);
+  AccelCal before = r.app.cal.accel;
+  r.app.startCal(CAL_SIX);
+  Vec3 poses[6] = {{-1, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};  // left and right swapped
+  for (Vec3 p : poses) { r.up = p; r.run(1000); r.press(BTN_B); r.run(2500); }
+  CHECK(!r.app.cal.sixDone);
+  CHECK(r.app.cal.accel.sign[0] == before.sign[0]);
+}
+
+static void flipFlat() {
+  Rig r;
+  r.app.setMode(MODE_LEVEL);
+  // Bench slopes 1 degree to the device's right, tool body is off by (0.8, -0.5)
+  r.up = tiltBy(0.8f + 1, -0.5f);
+  r.run(1500);
+  r.press(BTN_B, 900);
+  CHECK(r.app.calKind() == CAL_FLIP);
+  r.press(BTN_B); r.run(2500);
+  CHECK(r.app.calStep() == 1);
+  r.up = tiltBy(0.8f - 1, -0.5f);
+  r.run(1500);
+  r.press(BTN_B); r.run(2500);
+  CHECK(r.app.cal.flatDone);
+  r.run(1000);
+  NEAR(r.app.reading().tilt.x, -1, 0.05);
+  NEAR(r.app.reading().tilt.y, 0, 0.05);
+}
+
+static void flipEdge() {
+  Rig r;
+  r.app.setMode(MODE_LEVEL);
+  r.roll(90 + 0.6f + 2);
+  r.app.startCal(CAL_FLIP);
+  r.app.calNext(); r.run(2500);
+  r.roll(90 + 0.6f - 2);
+  r.app.calNext(); r.run(2500);
+  CHECK(r.app.cal.edgeDone == 2);
+  NEAR(r.app.reading().edgeDeg, -2, 0.05);
+}
+
+static void calNeedsStill() {
+  Rig r;
+  r.app.setMode(MODE_LEVEL);
+  r.run(500);
+  r.app.startCal(CAL_FLIP);
+  r.app.calNext();
+  for (int i = 0; i < 90; i++) { r.up = Vec3(i % 2 ? .2f : -.2f, 1, 0).unit(); r.run(100); }
+  CHECK(!r.app.calBusy());
+  CHECK(r.app.calStep() == 0);
+  r.press(BTN_A);
+  CHECK(r.app.calKind() == CAL_NONE);
+  CHECK(r.app.mode() == MODE_LEVEL);  // A cancelled, it did not also change mode
+}
+
+static void distance() {
+  Rig r;
+  r.app.setMode(MODE_DISTANCE);
+  r.dist = 320;
+  r.run(2000);
+  NEAR(r.app.reading().mm, 320, 1);
+  r.press(BTN_B, 900);
+  CHECK(r.app.calKind() == CAL_DIST);
+  r.press(BTN_B); r.run(3500);
+  CHECK(r.app.cal.distDone);
+  NEAR(r.app.reading().mm, 304.8f, 1);
+  r.post("/api/settings", "{\"bodyMm\":60}");
+  r.run(100);
+  NEAR(r.app.reading().mm, 364.8f, 1);
+  r.press(BTN_B);
+  CHECK(r.app.held());
+  r.dist = 900; r.run(1500);
+  NEAR(r.app.reading().mm, 364.8f, 1);
+  r.press(BTN_B);
+  NEAR(r.app.reading().mm, 944.8f, 1);
+  r.distOk = false; r.run(1000);
+  CHECK(!r.app.reading().distValid);
+  r.press(BTN_A, 900);
+  CHECK(r.app.records().empty());
+}
+
+static void buttons() {
+  Rig r;
+  r.run(500);
+  // Contact bounce counts as one press
+  for (int i = 0; i < 6; i++) { r.app.onButton(BTN_A, i % 2 == 0, r.t); r.run(4); }
+  r.app.onButton(BTN_A, true, r.t); r.run(100);
+  r.app.onButton(BTN_A, false, r.t); r.run(100);
+  CHECK(r.app.mode() == MODE_LEVEL);
+  r.press(BTN_A, 900);
+  r.run(1500);
+  CHECK(r.app.mode() == MODE_LEVEL);
+  CHECK(r.app.records().size() == 1);
+  // A dimmed screen: first press only wakes it
+  r.run(181000);
+  CHECK(r.app.dimmed());
+  r.press(BTN_A);
+  CHECK(!r.app.dimmed());
+  CHECK(r.app.mode() == MODE_LEVEL);
+}
+
+static void history() {
+  Rig r;
+  r.run(1000);
+  for (int i = 0; i < 205; i++) { r.app.requestSave(); r.run(1100); }
+  CHECK(r.app.records().size() == App::kMaxRecords);
+  CHECK(r.app.records().front().id == 6);
+  CHECK(r.app.records().back().time == 0);
+  r.post("/api/clock", "{\"time\":1798556400}");
+  uint32_t tm = r.app.records().back().time;
+  CHECK(tm > 1798556400u - 700 && tm <= 1798556400u);
+  // 31 bytes fit; the accented letter that would be cut in half is dropped
+  r.post("/api/history", "{\"id\":205,\"label\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\xC3\xA9\"}");
+  CHECK(std::string(r.app.records().back().label) == std::string(30, 'a'));
+  r.post("/api/history", "{\"id\":6,\"delete\":true}");
+  r.post("/api/history", "{\"id\":6,\"delete\":true}", 404);
+  App b;
+  CHECK(b.unpackHistory(r.app.packHistory()));
+  CHECK(b.records().size() == 199);
+  CHECK(!b.unpackHistory("LHR1junk!"));
+  CHECK(!b.unpackHistory(""));
+  // Records from an earlier power-up must not be given this session's clock
+  Rig c;
+  c.run(1000); c.app.requestSave(); c.run(1100);
+  App d; d.unpackHistory(c.app.packHistory()); d.setClock(1798556400u);
+  CHECK(d.records()[0].time == 0);
+}
+
+static void api() {
+  Rig r;
+  r.run(500);
+  r.post("/api/settings", "{\"tolerance\":99}", 400);
+  r.post("/api/settings", "{\"metric\":\"yes\"}", 400);
+  r.post("/api/settings", "{\"metric\":true,\"target\":-1}", 400);
+  CHECK(!r.app.settings.metric);  // a bad request changes nothing
+  r.post("/api/settings", "not json", 400);
+  r.post("/api/settings", "[]", 400);
+  r.post("/api/command", "{\"command\":\"explode\"}", 400);
+  r.post("/api/command", "{\"command\":\"mode\",\"mode\":\"distance\"}");
+  CHECK(r.app.mode() == MODE_DISTANCE);
+  r.app.startCal(CAL_DIST);
+  r.post("/api/command", "{\"command\":\"mode\",\"mode\":\"level\"}", 409);
+  CHECK(r.app.handleApi("GET", "/api/nope", "").status == 404);
+  CHECK(r.app.handleApi("DELETE", "/api/state", "").status == 405);
+  App s;
+  CHECK(s.applySettings(r.app.settingsJson()));
+  CHECK(r.app.handleApi("GET", "/api/state", "").body.find("pass") == std::string::npos);
+}
+
+static void sensorLoss() {
+  Rig r;
+  r.run(500);
+  CHECK(r.app.imuOk);
+  r.imu = false;
+  r.run(1500);
+  CHECK(!r.app.imuOk);
+  r.app.startCal(CAL_SIX);
+  CHECK(r.app.calKind() == CAL_NONE);
+}
+
+static void rotation() {
+  Rig r;
+  r.roll(0); CHECK(r.app.screenRotation() == 0);
+  r.roll(50); CHECK(r.app.screenRotation() == 0);
+  r.roll(80); CHECK(r.app.screenRotation() == 1);
+  r.roll(45); CHECK(r.app.screenRotation() == 1);
+  r.roll(-90); CHECK(r.app.screenRotation() == 3);
+}
+
+int main() {
+  math(); bladeAngle(); zeroWaitsForStill(); sixFace(); sixFaceRejectsWrongPose(); flipFlat(); flipEdge();
+  calNeedsStill(); distance(); buttons(); history(); api(); sensorLoss(); rotation();
+  printf("%d checks, %d failed\n", checks, fails);
+  return fails != 0;
+}

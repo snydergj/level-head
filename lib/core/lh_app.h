@@ -1,0 +1,182 @@
+// Everything Level Head does apart from talking to the hardware. The board code
+// in src/ feeds it samples and button states; the phone app talks to handleApi().
+#pragma once
+#include <string>
+#include <vector>
+#include "lh_math.h"
+
+namespace lh {
+
+enum Mode : uint8_t { MODE_ANGLE, MODE_LEVEL, MODE_DISTANCE, MODE_PHONE, MODE_COUNT };
+enum SlopeUnit : uint8_t { SLOPE_DEG, SLOPE_PERCENT, SLOPE_IN_FT, SLOPE_MM_M, SLOPE_COUNT };
+enum CalKind : uint8_t { CAL_NONE, CAL_FLIP, CAL_SIX, CAL_DIST };
+enum Button : uint8_t { BTN_A, BTN_B };
+
+struct Settings {
+  bool metric = false;
+  uint8_t slope = SLOPE_DEG;
+  bool fromTable = false;  // false: 0 = blade square to the table. true: 90 = square
+  float tolerance = 0.2f;  // degrees
+  float target = 45;       // always stored as bevel from square
+  bool targetOn = false;
+  uint8_t brightness = 80;  // percent
+  bool autoRotate = true;
+  uint16_t dimAfterS = 180;  // 0 = never
+  bool narrowBeam = false;
+  float bodyMm = 0;        // added to distances, to measure from the back of a case
+  float knownMm = 304.8f;  // distance used for distance calibration
+};
+
+struct Calibration {
+  AccelCal accel;
+  Vec3 flat = Vec3(0, 0, 1);
+  float edge[4] = {0, 0, 0, 0};
+  float distOffset = 0;
+  bool sixDone = false, flatDone = false, distDone = false;
+  uint8_t edgeDone = 0;  // bit per edge
+};
+
+struct Record {
+  uint32_t id = 0;
+  uint32_t time = 0;    // unix seconds, 0 = clock not known
+  uint32_t uptime = 0;  // seconds since power on
+  uint8_t mode = 0;
+  uint8_t flags = 0;    // angle: 1 = was zeroed. level: 1 = lying flat
+  float a = 0, b = 0;   // angle: bevel. level: x and y, or tilt. distance: mm
+  char label[32] = {0};
+};
+
+struct Reading {
+  // angle
+  bool upright = false;
+  float fromTable = 0, bevel = 0;
+  bool onTable = false;  // zeroed and still lying on the surface it was zeroed on
+  // level
+  bool flat = false;
+  FlatTilt tilt = {0, 0, 0};
+  float edgeDeg = 0;
+  // distance
+  bool distValid = false;
+  float mm = 0;
+};
+
+struct NetInfo {
+  std::string ssid, pass, apIp, staIp;
+};
+
+struct ApiReply {
+  int status = 200;
+  std::string body;
+};
+
+class App {
+ public:
+  static constexpr size_t kMaxRecords = 200;
+
+  Settings settings;
+  Calibration cal;
+  NetInfo net;
+  bool imuOk = false, tofOk = false;
+  // Set when something must be written to flash; the board code clears them.
+  bool settingsDirty = false, calDirty = false, historyDirty = false;
+
+  void onAccel(const Vec3& raw, uint32_t ms);
+  void onDistance(float mm, bool ok, uint32_t ms);
+  void onButton(Button b, bool down, uint32_t ms);
+  void tick(uint32_t ms);
+
+  ApiReply handleApi(const std::string& method, const std::string& path, const std::string& body);
+
+  Mode mode() const { return mode_; }
+  void setMode(Mode m);
+  void requestZero();
+  void clearZero();
+  void toggleHold();
+  void requestSave();
+  void startCal(CalKind k);
+  void calNext();
+  void calCancel();
+
+  const Reading& reading() const { return held_ ? heldReading_ : live_; }
+  bool held() const { return held_; }
+  bool zeroed() const { return zeroed_; }
+  bool still() const { return still_; }
+  bool onTarget() const;
+  float targetDelta() const { return reading().bevel - settings.target; }
+  int screenRotation() const { return rot_; }
+  bool phonePageTwo() const { return phonePage2_; }
+  bool dimmed() const;
+
+  CalKind calKind() const { return calKind_; }
+  int calStep() const { return calStep_; }
+  int calSteps() const;
+  bool calBusy() const { return sampling_; }
+  float calProgress() const;
+  std::string calPrompt() const;
+  const char* message() const;
+  void say(const char* m, uint32_t forMs = 2500);  // short notice on the tool and the phone
+
+  const std::vector<Record>& records() const { return recs_; }
+  std::string settingsJson() const;
+  bool applySettings(const std::string& json);
+  std::string packHistory() const;
+  bool unpackHistory(const std::string& blob);
+  void setClock(uint32_t unixSeconds);
+
+ private:
+  enum Pending : uint8_t { P_NONE, P_ZERO, P_SAVE };
+  void compute();
+  void wake() { lastActive_ = now_; }
+  void save();
+  void shortPress(Button b);
+  void longPress(Button b);
+  void finishSample();
+  void failCal(const char* why);
+  std::string stateJson() const;
+  std::string historyJson() const;
+
+  uint32_t now_ = 0, lastActive_ = 0;
+  Mode mode_ = MODE_ANGLE;
+  Vec3 up_ = Vec3(0, 1, 0);
+  bool haveUp_ = false, still_ = false;
+  uint32_t lastAccel_ = 0, movedAt_ = 0;
+  float zeroRoll_ = 0;
+  bool zeroed_ = false;
+  int rot_ = 0;
+  Reading live_, heldReading_;
+  bool held_ = false, phonePage2_ = false;
+
+  Median5 med_;
+  float distFilt_ = 0;
+  bool haveDist_ = false;
+  uint32_t distAt_ = 0;
+
+  Pending pending_ = P_NONE;
+  uint32_t pendingAt_ = 0;
+
+  struct Btn { bool raw = false, down = false, longDone = false; uint32_t changed = 0, since = 0; } btn_[2];
+
+  CalKind calKind_ = CAL_NONE;
+  int calStep_ = 0;
+  bool sampling_ = false;
+  uint32_t sampleStart_ = 0;
+  int sampleN_ = 0;
+  Vec3 sumRaw_, sumUp_;
+  double sumDist_ = 0;
+  float minDist_ = 0, maxDist_ = 0;
+  Vec3 six_[6], flip1_;
+
+  char msg_[64] = {0};
+  uint32_t msgUntil_ = 0;
+
+  std::vector<Record> recs_;
+  uint32_t nextId_ = 1, histRev_ = 0, setRev_ = 0;
+  uint32_t clockBase_ = 0;  // unix time at uptime 0
+  uint32_t firstIdThisBoot_ = 1;
+};
+
+const char* modeName(Mode m);
+// Text for a slope given in degrees, in the chosen unit. ASCII, except the degree sign (\xB0).
+std::string slopeText(float deg, uint8_t unit, bool withUnit);
+
+}  // namespace lh

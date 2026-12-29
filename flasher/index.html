@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Install Level Head</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect y='8' width='32' height='16' rx='8' fill='%23c6f135'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%230a0e12'/%3E%3C/svg%3E">
+<script type="module" src="esp-web-tools/install-button.js"></script>
+<style>
+@font-face{font-family:Barlow;font-weight:500;src:url(barlow-500.woff2) format("woff2")}
+@font-face{font-family:Barlow;font-weight:600;src:url(barlow-600.woff2) format("woff2")}
+:root{color-scheme:dark;--esp-tools-button-color:#c6f135;--esp-tools-button-text-color:#10160a;--esp-tools-button-border-radius:12px}
+*{box-sizing:border-box}
+body{margin:0;background:#0a0e12;color:#f4f7f9;font:500 19px/1.5 Barlow,system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:48px 20px 72px}
+h1{font-size:clamp(44px,11vw,72px);line-height:1;font-weight:600;margin:0 0 12px}
+h2{font-size:26px;font-weight:600;line-height:1.2;margin:44px 0 10px}
+p{margin:0 0 14px}.dim{color:#a9b7c4}a{color:#c6f135}
+.vial{height:56px;border-radius:28px;background:#c6f135;position:relative;margin:0 0 36px}
+.vial::before{content:"";position:absolute;inset:0 calc(50% - 46px);border:solid #10160a;border-width:0 2px}
+.vial::after{content:"";position:absolute;left:calc(50% - 32px);top:12px;width:64px;height:32px;border-radius:16px;background:#10160a}
+.box{background:#151c23;border-radius:16px;padding:20px;margin:24px 0}
+button{font:600 20px Barlow,system-ui,sans-serif;background:#c6f135;color:#10160a;border:0;border-radius:12px;padding:14px 24px;min-height:54px;cursor:pointer}
+:focus-visible{outline:3px solid #f4f7f9;outline-offset:3px}
+li{margin:0 0 8px}ol,ul{padding-left:24px}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:10px 8px 10px 0;border-bottom:1px solid #25303a;font-weight:500}th{color:#a9b7c4}
+</style>
+</head>
+<body><main>
+<div class="vial" aria-hidden="true"></div>
+<h1>Level Head</h1>
+<p class="dim">Install version {{VERSION}} on a Waveshare ESP32-S3-LCD-1.3 board.</p>
+<div class="box">
+  <esp-web-install-button manifest="manifest.json">
+    <button slot="activate">Install over USB</button>
+    <p slot="unsupported">This browser cannot install over USB. Open this page in Chrome or Edge on a Windows, Mac or Linux computer. iPhones and iPads cannot do it.</p>
+    <p slot="not-allowed">Open this page over https to install.</p>
+  </esp-web-install-button>
+</div>
+<h2>First install</h2>
+<ol>
+  <li>Plug the board into the computer with a USB-C cable that carries data.</li>
+  <li>Press Install over USB and pick the port. It may be called CH343 or USB Serial.</li>
+  <li>If asked to erase the device, say yes the first time. Say no later on to keep your settings and calibration.</li>
+</ol>
+<p>If no port shows up, install the <a href="https://www.waveshare.com/wiki/ESP32-S3-LCD-1.3">CH343 driver from Waveshare’s page</a>. If the install will not start, hold the board’s BOOT button while you plug it in.</p>
+<h2>Wire the parts</h2>
+<table>
+<tr><th>Part</th><th>Pin on part</th><th>Pin on board</th></tr>
+<tr><td>VL53L1X</td><td>VIN</td><td>3V3</td></tr><tr><td></td><td>GND</td><td>GND</td></tr><tr><td></td><td>SDA</td><td>IO1</td></tr><tr><td></td><td>SCL</td><td>IO2</td></tr>
+<tr><td>Button A</td><td>either side</td><td>IO4 and GND</td></tr><tr><td>Button B</td><td>either side</td><td>IO5 and GND</td></tr>
+</table>
+<h2>Later updates</h2>
+<p>Open the phone app, go to Setup and press Check for update. The tool has to be on your shop Wi-Fi for that. Without internet, download <a href="firmware/level-head-{{VERSION}}.bin" download>the update file</a> and choose it under Install from a file.</p>
+</main></body>
+</html>

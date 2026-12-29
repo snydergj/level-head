@@ -1,0 +1,5 @@
+.pio/
+build/
+src/web_page.h
+__pycache__/
+site/

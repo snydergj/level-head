@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a0e12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Level Head">
+<title>Level Head</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect y='8' width='32' height='16' rx='8' fill='%23c6f135'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%230a0e12'/%3E%3C/svg%3E">
+<style>
+@font-face{font-family:Barlow;font-weight:500;src:url(data:font/woff2;base64,{{barlow-500.woff2}}) format("woff2")}
+@font-face{font-family:Barlow;font-weight:600;src:url(data:font/woff2;base64,{{barlow-600.woff2}}) format("woff2")}
+:root{--bg:#0a0e12;--panel:#151c23;--raise:#25303a;--line:#4a5865;--text:#f4f7f9;--dim:#a9b7c4;--vial:#c6f135;--warn:#ff9a3d;--ink:#10160a;color-scheme:dark}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:500 18px/1.4 Barlow,system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+main{max-width:560px;margin:0 auto;padding:12px 16px calc(92px + env(safe-area-inset-bottom))}
+h2{font-size:22px;font-weight:600;margin:28px 0 4px;line-height:1.2}
+h2:first-child{margin-top:8px}
+p{margin:0 0 12px;color:var(--dim)}
+button,input,select{font:inherit;color:inherit}
+button{border:0;border-radius:12px;background:var(--raise);min-height:52px;padding:10px 16px;font-weight:600;cursor:pointer}
+button:active{background:var(--line)}
+button:disabled{opacity:.45}
+button.go,.on,.seg [aria-pressed=true]{background:var(--vial);color:var(--ink)}
+button.quiet{background:none;color:var(--dim);padding:10px 8px;min-height:44px}
+:focus-visible{outline:3px solid var(--vial);outline-offset:2px}
+input,select{width:100%;min-height:48px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg)}
+nav{position:fixed;inset:auto 0 0;background:var(--panel);border-top:1px solid var(--raise);padding-bottom:env(safe-area-inset-bottom)}
+nav div{max-width:560px;margin:auto;display:flex}
+nav button{flex:1;background:none;border-radius:0;color:var(--dim);min-height:60px;padding:4px;box-shadow:inset 0 0 0 transparent}
+nav [aria-current=page]{color:var(--text);box-shadow:inset 0 3px var(--vial)}
+.row{display:flex;gap:10px;margin-top:10px}.row>*{flex:1;min-width:0}
+.seg{display:flex;background:var(--panel);border-radius:14px;padding:4px;gap:4px}
+.seg button{flex:1;background:none;min-height:48px;padding:6px 4px}
+#link{position:sticky;top:0;z-index:2;background:var(--warn);color:var(--ink);font-weight:600;padding:10px 16px;text-align:center}
+#dial{margin:14px 0 0;border-radius:20px;background:var(--panel);text-align:center;padding:14px 12px 16px;min-height:322px;display:flex;flex-direction:column;justify-content:center;transition:background .12s}
+#dial.hit{background:var(--vial);color:var(--ink)}#dial.hit .sub{color:var(--ink)}
+#dial svg{width:100%;max-height:150px;display:block;margin:0 auto}
+.big{font-size:104px;line-height:.95;font-weight:600;font-feature-settings:"tnum";letter-spacing:-.01em}
+.big small{font-size:.42em;letter-spacing:0}
+
+.sub{color:var(--dim);font-size:20px}.act{font-size:26px;font-weight:600;color:var(--vial);line-height:1.3}.warn{color:var(--warn)}
+.two{display:flex;justify-content:space-around;margin-top:10px}.two b{display:block;font-size:44px;line-height:1.1;font-weight:600;font-feature-settings:"tnum"}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.chips button{flex:1 0 30%;padding:8px 4px}
+.field{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 0;border-bottom:1px solid var(--raise);min-height:64px}
+.field>span{flex:1}.field small{display:block;color:var(--dim);font-size:16px;line-height:1.3}
+.field input,.field select{width:164px;flex:none}
+.field input[type=checkbox]{appearance:none;width:60px;min-height:34px;height:34px;border-radius:17px;background:var(--raise);border:0;position:relative;cursor:pointer;padding:0}
+.field input[type=checkbox]::after{content:"";position:absolute;top:4px;left:4px;width:26px;height:26px;border-radius:50%;background:var(--text);transition:left .12s}
+.field input[type=checkbox]:checked{background:var(--vial)}.field input[type=checkbox]:checked::after{left:30px;background:var(--ink)}
+.field input[type=range]{padding:0;border:0;accent-color:var(--vial)}
+.result{background:var(--panel);border-radius:14px;padding:14px 16px;margin-top:14px}.result b{font-size:34px;font-weight:600;line-height:1.2}
+.rec{padding:12px 0;border-bottom:1px solid var(--raise)}.rec>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.rec b{font-size:26px;font-weight:600}.rec small{color:var(--dim);font-size:16px}.rec .row{margin-top:6px}.rec .row input{flex:1}.rec .row button{flex:none}
+#cal{position:fixed;inset:0;z-index:5;background:var(--bg);padding:24px;display:flex;flex-direction:column;justify-content:center;text-align:center}
+#cal h1{font-size:34px;line-height:1.15;font-weight:600;margin:8px 0 20px}
+.bar{height:16px;border-radius:8px;background:var(--raise);overflow:hidden;margin:0 0 24px}.bar i{display:block;height:100%;width:0;background:var(--vial)}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(78px + env(safe-area-inset-bottom));z-index:6;max-width:528px;margin:auto;background:var(--text);color:var(--ink);font-weight:600;border-radius:12px;padding:14px 16px;text-align:center}
+[hidden]{display:none!important}
+@media (max-width:350px){.big{font-size:84px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="link" role="status" hidden>Not connected. Join the tool’s Wi-Fi, then wait a moment.</div>
+<main>
+<section id="p-gauge">
+  <div class="seg" id="modes" role="group" aria-label="What to measure">
+    <button data-mode="angle">Angle</button><button data-mode="level">Level</button><button data-mode="distance">Distance</button>
+  </div>
+  <div id="dial"><svg id="art" viewBox="0 0 320 140" aria-hidden="true"></svg><div id="read"></div></div>
+  <div class="row"><button id="zero">Zero</button><button id="hold">Hold</button><button id="save" class="go">Save</button></div>
+  <div id="targets">
+    <h2>Target bevel</h2>
+    <p>0° is a blade square to the table. The tool turns green when you hit the target.</p>
+    <div class="chips" id="chips"></div>
+    <div class="row"><input id="custom" type="number" inputmode="decimal" min="0" max="90" step="0.1" placeholder="Other angle" aria-label="Other target angle in degrees"><button id="setCustom">Set</button><button id="noTarget">Off</button></div>
+    <div class="field"><span>Beep on target<small>Plays on this phone</small></span><input type="checkbox" id="beep" aria-label="Beep on target"></div>
+  </div>
+</section>
+<section id="p-plan" hidden>
+  <h2>Box and frame angles</h2>
+  <p>For any number of equal sides. Flat frames, straight boxes and sloped sides such as planters.</p>
+  <div class="field"><label for="sides">Number of sides</label><input id="sides" type="number" inputmode="numeric" min="3" max="60" value="4"></div>
+  <div class="field"><label for="slope">Side slope<small>90 = straight up, 0 = lying flat like a picture frame</small></label><input id="slope" type="number" inputmode="decimal" min="0" max="90" step="0.5" value="90"></div>
+  <div class="result" id="plan"></div>
+  <div class="row"><button class="go" id="planTarget">Use bevel as target</button></div>
+  <p style="margin-top:12px">Level Head can check the blade bevel. It cannot measure the miter gauge, because turning flat on the table does not change which way is down.</p>
+  <h2>Slope converter</h2>
+  <div class="field"><label for="rise">Rise</label><input id="rise" type="number" inputmode="decimal" step="any" value="4"></div>
+  <div class="field"><label for="run">Run</label><input id="run" type="number" inputmode="decimal" step="any" value="12"></div>
+  <div class="result" id="pitch"></div>
+</section>
+<section id="p-history" hidden>
+  <h2>Saved measurements</h2>
+  <p>Stored on the tool, newest first. It keeps the last 200.</p>
+  <div class="row"><button id="csv">Export CSV</button><button id="clear">Delete all</button></div>
+  <div id="recs"></div>
+</section>
+<section id="p-setup" hidden>
+  <h2>Calibrate</h2>
+  <p>Do sensor setup once, after the tool is in its case. Then do level setup.</p>
+  <div class="field"><span>Sensor setup<small id="c-six"></small></span><button data-cal="six">Start</button></div>
+  <div class="field"><span>Level setup<small id="c-flip"></small></span><button data-cal="flip">Start</button></div>
+  <div class="field"><span>Distance setup<small id="c-distance"></small></span><button data-cal="distance">Start</button></div>
+  <div class="field"><label for="s-knownMm">Known distance<small>Used by distance setup, <span class="unit"></span></small></label><input id="s-knownMm" type="number" inputmode="decimal" step="any"></div>
+  <h2>Measuring</h2>
+  <div class="field"><label for="s-metric">Units</label><select id="s-metric"><option value="false">Inches</option><option value="true">Millimeters</option></select></div>
+  <div class="field"><label for="s-fromTable">Blade angle shown</label><select id="s-fromTable"><option value="false">Bevel, 0 = square</option><option value="true">From table, 90 = square</option></select></div>
+  <div class="field"><label for="s-tolerance">On target within</label><select id="s-tolerance"><option value="0.1">0.1°</option><option value="0.2">0.2°</option><option value="0.5">0.5°</option><option value="1">1°</option></select></div>
+  <div class="field"><label for="s-slope">Level shown in</label><select id="s-slope"><option value="deg">Degrees</option><option value="percent">Percent</option><option value="in_ft">Inches per foot</option><option value="mm_m">mm per meter</option></select></div>
+  <div class="field"><label for="s-bodyMm">Add tool length<small>To measure from the back of the case, <span class="unit"></span></small></label><input id="s-bodyMm" type="number" inputmode="decimal" step="any"></div>
+  <div class="field"><label for="s-narrowBeam">Narrow distance beam<small>Fewer stray hits, shorter range</small></label><input type="checkbox" id="s-narrowBeam"></div>
+  <h2>Screen</h2>
+  <div class="field"><label for="s-brightness">Brightness</label><input id="s-brightness" type="range" min="5" max="100" step="5"></div>
+  <div class="field"><label for="s-dimAfterS">Dim after</label><select id="s-dimAfterS"><option value="60">1 minute</option><option value="180">3 minutes</option><option value="600">10 minutes</option><option value="0">Never</option></select></div>
+  <div class="field"><label for="s-autoRotate">Turn the picture upright</label><input type="checkbox" id="s-autoRotate"></div>
+  <h2>Shop Wi-Fi</h2>
+  <p id="wifiNow">Optional. Lets your phone stay on your normal network. The tool’s own Wi-Fi keeps working.</p>
+  <div class="field"><label for="ssid">Network name</label><input id="ssid" autocomplete="off" autocapitalize="none" maxlength="32"></div>
+  <div class="field"><label for="pass">Password</label><input id="pass" type="password" autocomplete="off" maxlength="63"></div>
+  <div class="row"><button id="wifiSave">Connect</button><button id="wifiForget">Forget network</button></div>
+  <h2>Software</h2>
+  <p id="ver"></p>
+  <div class="bar" id="upBar" hidden><i></i></div>
+  <div class="row"><button id="upCheck">Check for update</button><button id="upGo" class="go" hidden>Install update</button></div>
+  <div class="field"><label for="upFile">Install from a file<small>Works without internet. Use the .bin from the flasher page</small></label><input id="upFile" type="file" accept=".bin,application/octet-stream"></div>
+</section>
+</main>
+<nav aria-label="Pages"><div><button data-page="gauge" aria-current="page">Gauge</button><button data-page="plan">Plan</button><button data-page="history">History</button><button data-page="setup">Setup</button></div></nav>
+<div id="cal" role="dialog" aria-modal="true" aria-labelledby="calText" hidden>
+  <div class="sub" id="calStep"></div><h1 id="calText"></h1>
+  <div class="bar"><i id="calBar"></i></div>
+  <div class="row"><button id="calCancel">Cancel</button><button id="calNext" class="go">Ready</button></div>
+</div>
+<div id="toast" role="status" hidden></div>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), all=(q,f)=>document.querySelectorAll(q).forEach(f);
+let S=null, cfg=null, recs=[], histRev=-1, setRev=-1, lastHit=false, clockSent=false, audio=null, lastMsg="";
+const PRESETS=[0,10,15,22.5,30,45];
+
+async function api(path,body){
+  const c=new AbortController(), t=setTimeout(()=>c.abort(),4000);
+  try{
+    const r=await fetch(path,body===undefined?{signal:c.signal,cache:"no-store"}:{method:"POST",signal:c.signal,headers:{"Content-Type":"application/json","X-Level-Head":"1"},body:JSON.stringify(body)});
+    const j=await r.json();
+    if(!r.ok){const e=new Error(j.error||"Something went wrong");e.shown=true;throw e}
+    return j;
+  }finally{clearTimeout(t)}
+}
+let toastT;
+function toast(m){$("toast").textContent=m;$("toast").hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>$("toast").hidden=true,2600)}
+const act=f=>async e=>{try{await f(e)}catch(x){toast(x.shown?x.message:"The tool did not answer. Try again.")}};
+const cmd=async(command,more)=>{S=await api("/api/command",{command,...more});draw()};
+async function setCfg(p){cfg=await api("/api/settings",p);drawCfg();draw()}
+
+const deg=v=>(Math.abs(v)<.05?0:v).toFixed(1)+"°";
+function slope(v){
+  const u=cfg?cfg.slope:"deg", t=Math.tan(v*Math.PI/180), z=(n,d)=>{const s=n.toFixed(d);return +s===0?(0).toFixed(d):s};
+  if(u==="deg"||Math.abs(v)>80)return deg(v);
+  return u==="percent"?z(t*100,1)+"%":u==="in_ft"?z(t*12,2)+" in/ft":z(t*1000,0)+" mm/m";
+}
+function inch(mm){let e=Math.round(mm/25.4*8),w=Math.floor(e/8),n=e%8,d=8;while(n&&n%2===0){n/=2;d/=2}return{w,n,d}}
+function distText(mm){if(cfg&&cfg.metric)return Math.round(mm)+" mm";const f=inch(mm);return(f.w||!f.n?f.w:"")+(f.n?(f.w?" ":"")+f.n+"/"+f.d:"")+" in"}
+const bevelText=b=>cfg&&cfg.fromTable?deg(90-b)+" from table":deg(b)+" bevel";
+
+// The angle dial uses the same scale as the tool's own screen: 0 to 60 degrees of bevel.
+function angleArt(b,target,hit){
+  const p=(v,r)=>{const a=(140-Math.min(v,60)*100/60)*Math.PI/180;return[160+Math.cos(a)*r,158-Math.sin(a)*r]};
+  const seg=(v,r1,r2,c,w)=>{const a=p(v,r1),b=p(v,r2);return`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`};
+  const a=p(0,140),z=p(60,140);
+  let s=`<path d="M${a} A140 140 0 0 1 ${z}" fill="none" stroke="${hit?"#10160a":"#4a5865"}" stroke-width="8" stroke-linecap="round"/>`;
+  for(let v=0;v<=60;v+=15){const t=p(v,112);s+=seg(v,122,130,hit?"#10160a":"#a9b7c4",2)+`<text x="${t[0]}" y="${t[1]+5}" fill="${hit?"#10160a":"#a9b7c4"}" font-size="16" text-anchor="middle">${v}</text>`}
+  if(target!==null&&!hit)s+=seg(target,126,152,"#c6f135",6);
+  if(b!==null){const t=p(b,140);s+=`<circle cx="${t[0]}" cy="${t[1]}" r="10" fill="${hit?"#10160a":"#f4f7f9"}"/>`}
+  return s;
+}
+const ease=v=>Math.sign(v)*Math.pow(Math.min(Math.abs(v)/5,1),.6);
+function flatArt(l){
+  const d=Math.hypot(l.x,l.y),m=ease(d)*48,x=d>.001?l.x/d*m:0,y=d>.001?l.y/d*m:0,ok=l.total<.15;
+  return`<circle cx="160" cy="70" r="66" fill="${ok?"#c6f135":"#25303a"}"/><circle cx="160" cy="70" r="22" fill="none" stroke="${ok?"#10160a":"#a9b7c4"}" stroke-width="2"/><circle cx="${160+x}" cy="${70-y}" r="16" fill="${ok?"#10160a":"#c6f135"}"/>`;
+}
+function edgeArt(e){
+  const ok=Math.abs(e)<.15,x=160-ease(e)*96;
+  return`<rect x="16" y="42" width="288" height="60" rx="30" fill="${ok?"#c6f135":"#25303a"}"/><rect x="${x-28}" y="54" width="56" height="36" rx="18" fill="${ok?"#10160a":"#c6f135"}"/><path d="M122 42v60M198 42v60" stroke="${ok?"#10160a":"#a9b7c4"}" stroke-width="2"/>`;
+}
+
+function draw(){
+  if(!S||!cfg)return;
+  const m=S.mode, a=S.angle, l=S.level, d=S.distance;
+  all("#modes button",b=>b.setAttribute("aria-pressed",b.dataset.mode===m));
+  $("targets").hidden=m!=="angle";
+  $("zero").hidden=m!=="angle";
+  $("hold").textContent=S.held?"Release":"Hold";
+  $("hold").classList.toggle("on",S.held);
+  let art="",h="",hit=false;
+  const note=(t,b)=>`<div class="act warn">${t}</div><div class="sub">${b}</div>`;
+  if(m==="phone")h=note("Tool is showing its Wi-Fi code","Pick what to measure above.");
+  else if(m!=="distance"&&!S.imu)h=note("Motion sensor not found","Restart the tool. If it stays, check the board.");
+  else if(m==="distance"&&!S.tof)h=note("Distance sensor not found","Check SDA to IO1, SCL to IO2, 3V3 and GND.");
+  else if(m==="angle"){
+    if(!a.upright)h=note("Stand it upright","Angles are measured with the screen facing sideways.");
+    else{
+      const table=cfg.fromTable||a.onTable; hit=a.onTarget;
+      art=angleArt(a.onTable?null:a.bevel,cfg.targetOn?cfg.target:null,hit);
+      h=`<div class="sub">${S.held?"Held":table?"From table":"Blade bevel"}</div><div class="big">${deg(table?a.fromTable:a.bevel)}</div>`;
+      const off=cfg.target-a.bevel;
+      h+=a.onTable?`<div class="act">Zeroed</div><div class="sub">Now move it to the blade</div>`
+        :hit?`<div class="act" style="color:inherit">On target</div>`
+        :cfg.targetOn?`<div class="act">${off>0?"Tilt":"Back"} ${deg(Math.abs(off))}</div><div class="sub">Target ${bevelText(cfg.target)}</div>`
+        :`<div class="sub">${table?deg(a.bevel)+" bevel":deg(a.fromTable)+" from table"}</div>`;
+      if(!S.zeroed&&!hit)h+=`<div class="sub warn">Not zeroed. Set it on the table and press Zero.</div>`;
+    }
+  }else if(m==="level"){
+    if(l.flat){art=flatArt(l);h=`<div class="two"><div><b>${slope(l.x)}</b><span class="sub">side to side</span></div><div><b>${slope(l.y)}</b><span class="sub">top to bottom</span></div></div>`}
+    else{art=edgeArt(l.edge);const s=slope(Math.abs(l.edge)).split(" ");h=`<div class="big">${s[0]}${s[1]?`<small> ${s[1]}</small>`:""}</div><div class="sub">${Math.abs(l.edge)<.15?"Level":l.edge>0?"Left side high":"Right side high"}</div>`}
+    if(S.held)h+=`<div class="sub warn">Held</div>`;
+  }else if(!d.valid)h=note("No target","Aim at a flat, light surface within about 4 m.");
+  else if(d.mm-cfg.bodyMm<40)h=note("Too close","It cannot measure closer than 40 mm (1 5/8 in).");
+  else{
+    const f=inch(d.mm);
+    h=`<div class="sub">${S.held?"Held":"Distance"}</div><div class="big">${cfg.metric?Math.round(d.mm)+"<small> mm</small>":(f.w||!f.n?f.w:"")+(f.n?`<small> ${f.n}/${f.d}</small>`:"")+"<small> in</small>"}</div><div class="sub">${cfg.metric?"± 25 mm":Math.round(d.mm)+" mm, ± 1 in"}. Good for rough layout, not for setting a fence.</div>`;
+  }
+  $("art").innerHTML=art;$("art").style.display=art?"":"none";$("read").innerHTML=h;
+  $("dial").classList.toggle("hit",hit);
+  if(hit&&!lastHit){if(navigator.vibrate)navigator.vibrate(60);if($("beep").checked)beep()}
+  lastHit=hit;
+  all("#chips button",b=>{const on=cfg.targetOn&&Math.abs(+b.dataset.t-cfg.target)<.01;b.setAttribute("aria-pressed",on);b.classList.toggle("on",on)});
+
+  const c=S.cal, open=c.kind!=="none";
+  if($("cal").hidden===open){$("cal").hidden=!open;if(open)$("calNext").focus()}
+  if(open){
+    $("calStep").textContent=c.steps>1?`Step ${c.step} of ${c.steps}`:"Distance setup";
+    $("calText").textContent=c.prompt;$("calBar").style.width=c.progress*100+"%";
+    $("calNext").disabled=c.busy;$("calNext").textContent=c.busy?"Hold still":"Ready";
+  }
+  $("c-six").textContent=c.sensorDone?"Done":"Not done yet. 6 positions, about a minute";
+  $("c-flip").textContent=c.levelDone?"Done":"Not done yet. 2 positions";
+  $("c-distance").textContent=c.distanceDone?"Done":"Not done yet. 1 position";
+  if(S.message&&S.message!==lastMsg)toast(S.message);
+  lastMsg=S.message;
+}
+function beep(){
+  if(!audio)return;
+  const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime;
+  o.frequency.value=1320;g.gain.setValueAtTime(.25,t);g.gain.exponentialRampToValueAtTime(.001,t+.18);o.connect(g).connect(audio.destination);o.start(t);o.stop(t+.2);
+}
+
+const lens=["knownMm","bodyMm"];
+function drawCfg(){
+  for(const k in cfg){const e=$("s-"+k);if(!e||e===document.activeElement)continue;
+    if(e.type==="checkbox")e.checked=cfg[k];
+    else e.value=lens.includes(k)?(cfg.metric?cfg[k]:+(cfg[k]/25.4).toFixed(3)):String(cfg[k])}
+  all(".unit",u=>u.textContent=cfg.metric?"in mm":"in inches");
+}
+all("[id^=s-]",e=>e.addEventListener("change",act(async()=>{
+  const k=e.id.slice(2);let v=e.type==="checkbox"?e.checked:e.value;
+  if(v==="true"||v==="false")v=v==="true";else if(typeof v==="string"&&k!=="slope"){v=v.trim()===""?NaN:+v;if(lens.includes(k)&&!cfg.metric)v*=25.4}
+  e.blur();
+  try{await setCfg({[k]:v})}catch(x){drawCfg();throw x}
+  if(k==="metric"||k==="slope")drawRecs();
+})));
+
+const recText=r=>r.mode==="angle"?bevelText(r.bevel)+(r.zeroed?"":" (not zeroed)"):r.mode==="distance"?distText(r.mm):r.flat?slope(r.x)+", "+slope(r.y):slope(Math.abs(r.x))+(Math.abs(r.x)<.15?"":r.x>0?" left high":" right high");
+const when=r=>r.time?new Date(r.time*1000).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"Time not known";
+const names={angle:"Angle",level:"Level",distance:"Distance"};
+function drawRecs(){
+  const box=$("recs");
+  if(box.contains(document.activeElement)&&document.activeElement.tagName==="INPUT")return;
+  box.textContent="";$("csv").disabled=$("clear").disabled=!recs.length;
+  if(!recs.length){box.innerHTML='<p style="margin-top:20px">Nothing saved yet. Press Save on the Gauge page, or hold button A on the tool.</p>';return}
+  for(const r of recs.slice().reverse()){
+    const d=document.createElement("div");d.className="rec";
+    d.innerHTML='<div><b></b><small></small></div><div class="row"><input maxlength="31" placeholder="Add a note"><button class="quiet">Delete</button></div>';
+    d.querySelector("b").textContent=recText(r);d.querySelector("small").textContent=names[r.mode]+" · "+when(r);
+    const i=d.querySelector("input");i.value=r.label;i.setAttribute("aria-label","Note for "+recText(r));
+    i.onchange=act(async()=>{const j=await api("/api/history",{id:r.id,label:i.value});recs=j.records;toast("Note saved")});
+    d.querySelector("button").onclick=act(async()=>{const j=await api("/api/history",{id:r.id,delete:true});recs=j.records;drawRecs()});
+    box.append(d);
+  }
+}
+$("clear").onclick=act(async()=>{
+  const b=$("clear");
+  if(!b.dataset.sure){b.dataset.sure=1;b.textContent="Tap again to delete all";setTimeout(()=>{delete b.dataset.sure;b.textContent="Delete all"},3000);return}
+  delete b.dataset.sure;b.textContent="Delete all";recs=(await api("/api/history",{clear:true})).records;drawRecs();
+});
+$("csv").onclick=()=>{
+  // A leading = + - @ would run as a formula in a spreadsheet
+  const q=v=>{let s=String(v);if(typeof v==="string"&&/^[=+\-@]/.test(s))s="'"+s;return'"'+s.replace(/"/g,'""')+'"'};
+  const rows=[["time","type","bevel_deg","from_table_deg","zeroed","tilt_side_deg","tilt_top_deg","distance_mm","distance_in","note"]];
+  for(const r of recs)rows.push([r.time?new Date(r.time*1000).toISOString():"",r.mode,...(r.mode==="angle"?[r.bevel,+(90-r.bevel).toFixed(2),r.zeroed]:["","",""]),...(r.mode==="level"?[r.x,r.flat?r.y:""]:["",""]),...(r.mode==="distance"?[r.mm,+(r.mm/25.4).toFixed(2)]:["",""]),r.label]);
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([rows.map(r=>r.map(q).join(",")).join("\r\n")],{type:"text/csv"}));a.download="level-head.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+};
+
+let planBevel=45;
+function drawPlan(){
+  const n=+$("sides").value,s=+$("slope").value,R=Math.PI/180,ok=n>=3&&n<=60&&$("slope").value!==""&&s>=0&&s<=90;
+  $("planTarget").disabled=!ok;
+  if(!ok){$("plan").textContent="Enter 3 to 60 sides and a slope from 0 to 90."}
+  else{const h=180/n*R,miter=Math.atan(Math.cos(s*R)*Math.tan(h))/R;planBevel=Math.asin(Math.sin(s*R)*Math.sin(h))/R;
+    $("plan").innerHTML=`<div>Blade bevel <b>${deg(planBevel)}</b></div><div>Miter gauge <b>${deg(miter)}</b> <span class="sub">from a square cut</span></div>`}
+  const a=+$("rise").value,b=+$("run").value;
+  $("pitch").innerHTML=b>0&&$("rise").value!==""?`<b>${deg(Math.atan(a/b)/R)}</b> <span class="sub">${(a/b*100).toFixed(1)}%, ${(a/b*12).toFixed(2)} in/ft</span>`:"Enter a rise, and a run above 0.";
+}
+["sides","slope","rise","run"].forEach(i=>$(i).oninput=drawPlan);
+$("planTarget").onclick=act(async()=>{await setCfg({target:+planBevel.toFixed(2),targetOn:true});await cmd("mode",{mode:"angle"});page("gauge")});
+
+function page(p){["gauge","plan","history","setup"].forEach(n=>$("p-"+n).hidden=n!==p);all("nav button",b=>b.dataset.page===p?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current"));scrollTo(0,0);if(p==="history")drawRecs()}
+all("nav button",b=>b.onclick=()=>page(b.dataset.page));
+all("#modes button",b=>b.onclick=act(()=>cmd("mode",{mode:b.dataset.mode})));
+$("zero").onclick=act(()=>cmd("zero"));$("hold").onclick=act(()=>cmd("hold"));$("save").onclick=act(()=>cmd("save"));
+$("calNext").onclick=act(()=>cmd("next"));$("calCancel").onclick=act(()=>cmd("cancel"));
+all("[data-cal]",b=>b.onclick=act(()=>cmd("calibrate",{kind:b.dataset.cal})));
+PRESETS.forEach(t=>{const b=document.createElement("button");b.dataset.t=t;b.textContent=t+"°";b.onclick=act(()=>setCfg({target:t,targetOn:true}));$("chips").append(b)});
+$("setCustom").onclick=act(async()=>{const v=$("custom").value;if(v===""||+v<0||+v>90)return toast("Enter an angle from 0 to 90");await setCfg({target:+v,targetOn:true});$("custom").value=""});
+$("noTarget").onclick=act(()=>setCfg({targetOn:false}));
+$("beep").onchange=()=>{if($("beep").checked){audio=audio||new(window.AudioContext||window.webkitAudioContext)();audio.resume();beep()}};
+$("wifiSave").onclick=act(async()=>{const ssid=$("ssid").value,pass=$("pass").value;if(!ssid)return toast("Enter the network name");if(pass&&pass.length<8)return toast("Wi-Fi passwords have at least 8 characters");await api("/api/wifi",{ssid,pass});$("pass").value="";toast("Connecting. This can take 15 seconds")});
+$("wifiForget").onclick=act(async()=>{await api("/api/wifi",{ssid:"",pass:""});$("ssid").value="";toast("Network forgotten")});
+
+let U=null, upBusy=false;
+function drawUp(){
+  if(!U)return;
+  const busy=U.state==="installing"||U.state==="checking"||upBusy;
+  $("ver").textContent=`Version ${U.version}. `+(U.state==="installing"?`Installing ${U.latest}. Keep the tool powered.`:U.state==="checking"?"Checking…":U.state==="available"?`Version ${U.latest} is ready to install.`:U.state==="current"?"You have the latest version.":U.state==="failed"?U.error:"Checking for updates needs the tool to be on your shop Wi-Fi.");
+  if(!upBusy){$("upBar").hidden=U.state!=="installing";$("upBar").firstChild.style.width=U.progress+"%"}
+  $("upCheck").disabled=$("upGo").disabled=$("upFile").disabled=busy;$("upGo").hidden=U.state!=="available";
+}
+$("upCheck").onclick=act(async()=>{U=await api("/api/update",{action:"check"});drawUp()});
+$("upGo").onclick=act(async()=>{U=await api("/api/update",{action:"install"});drawUp()});
+$("upFile").onchange=()=>{
+  const f=$("upFile").files[0];if(!f)return;
+  const x=new XMLHttpRequest();upBusy=true;drawUp();$("upBar").hidden=false;$("upBar").firstChild.style.width="0";
+  const end=m=>{upBusy=false;$("upFile").value="";$("upBar").hidden=true;toast(m);drawUp()};
+  x.open("POST","/api/update/file");x.setRequestHeader("X-Level-Head","1");x.setRequestHeader("Content-Type","application/octet-stream");
+  x.upload.onprogress=e=>$("upBar").firstChild.style.width=100*e.loaded/e.total+"%";
+  x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}end(x.status===200?"Installed. The tool is restarting":j.error||"The update failed. The old version is still installed")};
+  x.onerror=()=>end("The update failed. The old version is still installed");
+  x.send(f);
+};
+
+let misses=0;
+async function loop(){
+  try{
+    if(!document.hidden&&!upBusy){
+      S=await api("/api/state");misses=0;$("link").hidden=true;
+      if(!clockSent){await api("/api/clock",{time:Math.floor(Date.now()/1000)});clockSent=true}
+      if(S.settingsRev!==setRev||!cfg){cfg=await api("/api/settings");setRev=S.settingsRev;drawCfg()}
+      if(S.historyRev!==histRev){recs=(await api("/api/history")).records;histRev=S.historyRev;if(!$("p-history").hidden)drawRecs()}
+      if(!$("p-setup").hidden){const w=await api("/api/wifi");$("wifiNow").textContent=w.ssid?(w.ip?`Connected to ${w.ssid}. Open http://${w.ip} or http://levelhead.local.`:`Not connected to ${w.ssid} yet.`):"Optional. Lets your phone stay on your normal network. The tool’s own Wi-Fi keeps working."}
+      if(!$("p-setup").hidden&&!upBusy){U=await api("/api/update");drawUp()}
+      draw();
+    }
+  }catch(e){if(++misses>2){$("link").hidden=false;clockSent=false;setRev=histRev=-1}}
+  setTimeout(loop,misses?1000:$("p-gauge").hidden&&$("cal").hidden?500:120);
+}
+drawPlan();loop();
+</script>
+</body>
+</html>
