@@ -331,9 +331,6 @@ static void touch() {
   r.run(1500);
   for (int i = 0; i < 300; i++) { r.pad[0] = A * (1 + 0.002f * i); r.run(1000); }
   CHECK(r.app.mode() == MODE_DISTANCE && r.app.records().size() == 1);
-  // Board button works in touch mode too
-  r.press(BTN_A); r.press(BTN_A);
-  CHECK(r.app.mode() == MODE_PHONE || r.app.mode() == MODE_ANGLE);
 }
 
 static void halfTurn() {
@@ -358,7 +355,23 @@ static void halfTurn() {
   NEAR(c.edge[1], 0.7f, 0); CHECK(c.accel.sign[0] == a.app.cal.accel.sign[0]);
 }
 
+static void firstStart() {
+  Rig r;
+  r.app.start();
+  r.run(500);
+  CHECK(r.app.mode() == MODE_PHONE && !r.app.phonePageTwo());
+  r.app.phoneJoined();
+  CHECK(r.app.phonePageTwo());
+  r.post("/api/clock", "{\"time\":1798556400}");
+  CHECK(r.app.settingsDirty);
+  App next;
+  CHECK(next.applySettings(r.app.settingsJson()));
+  next.start();
+  CHECK(next.mode() == MODE_ANGLE);
+}
+
 int main() {
+  firstStart();
   touch(); halfTurn();
   math(); bladeAngle(); zeroWaitsForStill(); sixFace(); sixFaceRejectsWrongPose(); flipFlat(); flipEdge();
   calNeedsStill(); distance(); buttons(); history(); api(); sensorLoss(); rotation();

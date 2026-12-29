@@ -56,6 +56,7 @@ static void loadAll() {
     Serial.println("history: storage not available");
   }
   app.settingsDirty = app.calDirty = app.historyDirty = false;
+  app.start();
 }
 
 static void saveChanges() {
@@ -148,7 +149,7 @@ static void readSensors(uint32_t now) {
 static void readButtons(uint32_t now) {
   static int8_t wasTouch = -1;
   static uint32_t lastTouch = 0;
-  bool touch = app.settings.touch, a = digitalRead(PIN_BOOT) == LOW, b = false;
+  bool touch = app.settings.touch, a = false, b = false;
   if (touch != wasTouch) {
     wasTouch = touch;
     if (!touch) {
@@ -158,7 +159,7 @@ static void readButtons(uint32_t now) {
     }
   }
   if (!touch) {
-    a |= digitalRead(PIN_BTN_A) == LOW;
+    a = digitalRead(PIN_BTN_A) == LOW;
     b = digitalRead(PIN_BTN_B) == LOW;
   } else if (now - lastTouch >= 10) {
     lastTouch = now;
@@ -192,7 +193,6 @@ void setup() {
   Serial.begin(115200);
   Serial.println("\nLevel Head " LH_VERSION);
   appLock = xSemaphoreCreateMutex();
-  pinMode(PIN_BOOT, INPUT_PULLUP);
 
   frame = (uint16_t*)ps_malloc(240 * 240 * 2);
   turned = (uint16_t*)ps_malloc(240 * 240 * 2);

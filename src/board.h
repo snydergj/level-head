@@ -29,7 +29,6 @@
 // IO3 is skipped on purpose: the chip reads it at power-up.
 #define PIN_BTN_A 4
 #define PIN_BTN_B 5
-#define PIN_BOOT 0  // the board's own BOOT button, always works as button A
 
 // Where the web flasher and update files are published (GitHub Pages)
 #define UPDATE_BASE "https://snydergj.github.io/level-head/firmware/"

@@ -7,7 +7,7 @@ phone can control it from its browser.
 ![Tool screens](docs/screens.png)
 ![Phone app](docs/phone.png)
 
-**Status: 0.2.0.** It compiles and passes its tests on a PC. Testing on a real board has just
+**Status: 0.2.1.** It compiles and passes its tests on a PC. Testing on a real board has just
 started, and the touch screws have not been tried on one yet, so expect to fix a thing or two. The pictures come from the simulator.
 
 ## What it can and cannot do
@@ -44,7 +44,8 @@ the screen face, so they do not rest on the saw. Contact that lasts over 3 secon
 both screws at once, is ignored. A quick brush against steel can still count as a press.
 
 Push buttons work too: wire each from its pin to GND and pick Push buttons in the phone app under
-Setup. The board's BOOT button always works as button A, which is handy before the rest is wired.
+Setup. The board has no buttons of its own, so it starts on the Wi-Fi code until a phone has opened
+the app once. After that, the app can do everything the buttons do.
 
 Leave IO3 alone, because the chip reads it at power-up. Peel the film off the sensor window.
 If you add a battery, check its plug polarity against the board first. Battery plugs are not

@@ -25,6 +25,7 @@ struct Settings {
   bool narrowBeam = false;
   float bodyMm = 0;        // added to distances, to measure from the back of a case
   float knownMm = 304.8f;  // distance used for distance calibration
+  bool phoneSeen = false;  // a phone has opened the app at least once
   bool flip = false;       // turn the picture half way round
   bool touch = true;       // buttons are touch screws, not push buttons
   uint8_t touchLevel = 15;  // percent rise that counts as a finger
@@ -92,6 +93,11 @@ class App {
   // Raw touch reading, which goes up when a finger is on the screw.
   void onTouch(Button b, uint32_t raw, uint32_t ms);
   void tick(uint32_t ms);
+  // Call once after settings are loaded. The board has no buttons of its own, so
+  // until a phone has connected, start on the Wi-Fi code where no button is needed.
+  void start() { if (!settings.phoneSeen) mode_ = MODE_PHONE; }
+  // A phone joined the tool's Wi-Fi: move on to the code that opens the app.
+  void phoneJoined() { if (mode_ == MODE_PHONE) phonePage2_ = true; }
 
   ApiReply handleApi(const std::string& method, const std::string& path, const std::string& body);
 

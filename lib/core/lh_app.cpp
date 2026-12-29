@@ -571,6 +571,7 @@ std::string App::settingsJson() const {
   d["narrowBeam"] = settings.narrowBeam;
   d["bodyMm"] = r2(settings.bodyMm);
   d["knownMm"] = r2(settings.knownMm);
+  d["phoneSeen"] = settings.phoneSeen;
   d["flip"] = settings.flip;
   d["touch"] = settings.touch;
   d["touchLevel"] = settings.touchLevel;
@@ -596,6 +597,7 @@ bool App::applySettings(const std::string& json) {
   flag("targetOn", s.targetOn);
   flag("autoRotate", s.autoRotate);
   flag("narrowBeam", s.narrowBeam);
+  flag("phoneSeen", s.phoneSeen);
   flag("flip", s.flip);
   flag("touch", s.touch);
   num("touchLevel", 3, 80, s.touchLevel);
@@ -711,6 +713,7 @@ ApiReply App::handleApi(const std::string& method, const std::string& path, cons
   if (deserializeJson(d, body)) return err(400, "Invalid JSON");
   if (path == "/api/clock") {
     setClock(d["time"] | 0u);
+    if (!settings.phoneSeen) settings.phoneSeen = settingsDirty = true;
     return {200, "{}"};
   }
   if (path == "/api/history") {

@@ -335,6 +335,13 @@ void netLoop() {
     if (online) configTime(0, 0, "pool.ntp.org");
     nextTry = now + 15000;
   }
+  static int phones = 0;
+  int n = WiFi.softAPgetStationNum();
+  if (n > phones) {
+    Lock l;
+    app.phoneJoined();
+  }
+  phones = n;
   static bool clockSet = false;
   if (online && !clockSet && sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED) {
     clockSet = true;
