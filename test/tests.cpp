@@ -487,8 +487,20 @@ static void firstStart() {
   CHECK(next.mode() == MODE_ANGLE);
 }
 
+static void phoneAddress() {
+  NetInfo n;
+  n.apIp = "192.168.4.1";
+  CHECK(n.address() == "192.168.4.1");
+  n.staIp = "10.0.0.7";
+  CHECK(n.address() == "10.0.0.7");
+  n.phones = 1;  // joined to the tool's own Wi-Fi: the shop address would hang
+  CHECK(n.address() == "192.168.4.1");
+  n.phones = 0;
+  CHECK(n.address() == "10.0.0.7");
+}
+
 int main() {
-  firstStart(); photos(); sides(); separateZeros(); smoothing(); buttonLabels();
+  firstStart(); phoneAddress(); photos(); sides(); separateZeros(); smoothing(); buttonLabels();
   touch(); halfTurn();
   math(); bladeAngle(); zeroWaitsForStill(); sixFace(); sixFaceRejectsWrongPose(); flipFlat(); flipEdge();
   calNeedsStill(); distance(); buttons(); history(); api(); sensorLoss(); rotation();

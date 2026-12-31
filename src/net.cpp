@@ -171,10 +171,17 @@ static esp_err_t reply(httpd_req_t* r, const lh::ApiReply& a) {
 }
 
 static esp_err_t onPage(httpd_req_t* r) {
+  sockaddr_in6 from = {};
+  socklen_t len = sizeof from;
+  uint8_t* ip = (uint8_t*)&from.sin6_addr + 12;  // the last four bytes hold the IPv4 address
+  getpeername(httpd_req_to_sockfd(r), (sockaddr*)&from, &len);
+  Serial.printf("app page asked for by %u.%u.%u.%u\n", ip[0], ip[1], ip[2], ip[3]);
   httpd_resp_set_type(r, "text/html; charset=utf-8");
   httpd_resp_set_hdr(r, "Content-Encoding", "gzip");
   httpd_resp_set_hdr(r, "Cache-Control", "no-cache");
-  return httpd_resp_send(r, (const char*)kPage, sizeof kPage);
+  esp_err_t e = httpd_resp_send(r, (const char*)kPage, sizeof kPage);
+  Serial.printf("app page %s\n", e == ESP_OK ? "sent" : "did not get through");
+  return e;
 }
 
 static std::string wifiJson() {
@@ -275,6 +282,7 @@ static void startServer() {
     Serial.println("web server did not start");
     return;
   }
+  Serial.println("web server running");
   auto on = [](const char* uri, httpd_method_t m, esp_err_t (*f)(httpd_req_t*)) {
     httpd_uri_t u = {};
     u.uri = uri;
@@ -290,10 +298,28 @@ static void startServer() {
 
 // ---------- Wi-Fi ----------
 
+// Says on the serial log how far a phone gets. Never prints a password or the shop network's name.
+static void onWifi(arduino_event_id_t id, arduino_event_info_t i) {
+  if (id == ARDUINO_EVENT_WIFI_AP_STACONNECTED) {
+    Serial.printf("device ..%02x joined the tool's Wi-Fi\n", i.wifi_ap_staconnected.mac[5]);
+  } else if (id == ARDUINO_EVENT_WIFI_AP_STAIPASSIGNED) {
+    Serial.printf("device was given address " IPSTR "\n", IP2STR(&i.wifi_ap_staipassigned.ip));
+  } else if (id == ARDUINO_EVENT_WIFI_AP_STADISCONNECTED) {
+    Serial.printf("device ..%02x left the tool's Wi-Fi, reason %d\n", i.wifi_ap_stadisconnected.mac[5],
+                  (int)i.wifi_ap_stadisconnected.reason);
+  } else if (id == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+    Serial.printf("on the shop Wi-Fi at " IPSTR ", channel %d\n", IP2STR(&i.got_ip.ip_info.ip), (int)WiFi.channel());
+  } else if (id == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+    Serial.printf("not on the shop Wi-Fi, reason %d\n", (int)i.wifi_sta_disconnected.reason);
+  }
+}
+
 void netBegin() {
   wifiPrefs.begin("lh-wifi");
   String pass = wifiPrefs.getString("appass", "");
   WiFi.persistent(false);
+  WiFi.onEvent(onWifi);
+  WiFi.setSleep(false);  // the radio must stay awake for phones on the tool's own Wi-Fi
   WiFi.mode(WIFI_AP_STA);
   WiFi.setAutoReconnect(false);  // constant retries would keep knocking phones off the tool's own Wi-Fi
   if (pass.length() < 8) {
@@ -316,6 +342,8 @@ void netBegin() {
     app.net.pass = pass.c_str();
     app.net.apIp = WiFi.softAPIP().toString().c_str();
   }
+  Serial.printf("tool's Wi-Fi %s at %s, shop Wi-Fi %s\n", ssid, WiFi.softAPIP().toString().c_str(),
+                homeSsid.empty() ? "not set" : "set");
   joinNow = true;
   startServer();
   if (MDNS.begin("levelhead")) MDNS.addService("http", "tcp", 80);
@@ -337,9 +365,10 @@ void netLoop() {
   }
   static int phones = 0;
   int n = WiFi.softAPgetStationNum();
-  if (n > phones) {
+  if (n != phones) {
     Lock l;
-    app.phoneJoined();
+    app.net.phones = n;
+    if (n > phones) app.phoneJoined();
   }
   phones = n;
   static bool clockSet = false;

@@ -182,7 +182,7 @@ static void drawDistance(Canvas& c, const App& a) {
 
 static void drawPhone(Canvas& c, const App& a) {
   bool two = a.phonePageTwo();
-  std::string ip = a.net.staIp.empty() ? a.net.apIp : a.net.staIp;
+  const std::string& ip = a.net.address();
   std::string q = two ? "http://" + ip : "WIFI:T:WPA;S:" + a.net.ssid + ";P:" + a.net.pass + ";;";
   c.text(120, 24, two ? "Open the app" : "Join its Wi-Fi", kSmall, kText, 1);
   static std::string made;  // working out the code is slow, so keep the last one
@@ -197,7 +197,8 @@ static void drawPhone(Canvas& c, const App& a) {
     for (int x = 0; x < n; x++)
       if (qr.getModule(x, y)) c.rect(x0 + (x + 2) * k, y0 + (y + 2) * k, k, k, 0);
   if (two) {
-    c.text(120, y0 + side + 26, ip.c_str(), kText_, kVial, 1);
+    c.text(120, y0 + side + 20, a.net.useOwn() ? a.net.ssid.c_str() : "On your shop Wi-Fi", kSmall, kDim, 1);
+    c.text(120, y0 + side + 42, ip.c_str(), kText_, kVial, 1);
   } else {
     c.text(120, y0 + side + 20, a.net.ssid.c_str(), kSmall, kDim, 1);
     c.text(120, y0 + side + 42, a.net.pass.c_str(), kText_, kVial, 1);

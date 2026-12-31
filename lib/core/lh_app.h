@@ -75,6 +75,10 @@ struct Reading {
 
 struct NetInfo {
   std::string ssid, pass, apIp, staIp;
+  int phones = 0;  // devices joined to the tool's own Wi-Fi right now
+  // A phone on the tool's own Wi-Fi cannot open the shop network address, so never offer it that one.
+  bool useOwn() const { return staIp.empty() || phones > 0; }
+  const std::string& address() const { return useOwn() ? apIp : staIp; }
 };
 
 struct ApiReply {
