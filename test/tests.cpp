@@ -13,7 +13,7 @@ struct Rig {
   App app;
   uint32_t t = 0;
   float pad[2] = {30000, 32000};
-  Rig() { app.settings.touch = false; }
+  Rig() { app.settings.touch = false; app.settings.screwSide = 0; }
   Vec3 up = Vec3(0, 1, 0);
   float dist = 500, noise = 0;
   bool distOk = true, imu = true;
@@ -67,6 +67,7 @@ static void bladeAngle() {
     NEAR(r.app.reading().bevel, bevel, 0.1);
   }
   r.post("/api/settings", "{\"target\":45,\"targetOn\":true}");
+  r.run(20);
   CHECK(r.app.onTarget());
   r.roll(3 + 90 - 44);
   CHECK(!r.app.onTarget());
@@ -142,7 +143,7 @@ static void flipFlat() {
   // Bench slopes 1 degree to the device's right, tool body is off by (0.8, -0.5)
   r.up = tiltBy(0.8f + 1, -0.5f);
   r.run(1500);
-  r.press(BTN_B, 900);
+  r.app.startCal(CAL_FLIP);
   CHECK(r.app.calKind() == CAL_FLIP);
   r.press(BTN_B); r.run(2500);
   CHECK(r.app.calStep() == 1);
@@ -304,9 +305,8 @@ static void touch() {
   tap(0, 150);
   CHECK(r.app.mode() == MODE_LEVEL);
   tap(1, 150);
-  CHECK(r.app.held());
-  tap(1, 150);
-  CHECK(!r.app.held());
+  r.run(1500);
+  CHECK(r.app.zeroed());
   r.pad[0] = A * 1.6f; r.run(1000);
   CHECK(r.app.records().empty());  // a long touch acts on release
   CHECK(std::string(r.app.message()) == "Let go to save");
@@ -355,6 +355,123 @@ static void halfTurn() {
   NEAR(c.edge[1], 0.7f, 0); CHECK(c.accel.sign[0] == a.app.cal.accel.sign[0]);
 }
 
+// Gabe's photos: zeroed on the bottom side, the other sides read 1.3, 3.2 and 4.2 off.
+// A sensor offset alone explains that, so side setup should remove it.
+static Vec3 photoChip(Vec3 v) { return Vec3(v.x + 1.6f / kDeg, v.y + 2.75f / kDeg, v.z); }
+
+static void photos() {
+  Rig r;
+  r.chip = photoChip;
+  r.roll(0); r.app.setMode(MODE_ANGLE); r.press(BTN_B); r.run(2000);
+  r.roll(90); r.run(3000); NEAR(r.app.reading().bevel, 1.3f, 0.4);
+  r.roll(180); r.run(3000); NEAR(r.app.reading().fromTable, 3.2f, 0.3);
+  r.roll(270); r.run(3000); NEAR(r.app.reading().bevel, 4.2f, 0.4);
+}
+
+static void sides() {
+  Rig r;
+  r.chip = photoChip;
+  r.noise = 0.0015f;
+  const float crooked[4] = {0.4f, -0.3f, 0.6f, 0.1f}, slope = 0.8f;
+  auto stand = [&](int q, float s) { r.up = Vec3(0, 0, 1); r.run(300); r.roll(q * 90 + s + crooked[q]); r.run(3000); };
+  stand(2, slope);  // may start on any side
+  r.app.startCal(CAL_SIDES);
+  r.run(3000);
+  CHECK(r.app.calStep() == 1);
+  r.run(4000);
+  CHECK(r.app.calStep() == 1);  // the same side does not count twice
+  for (int q : {3, 0, 1}) stand(q, slope);
+  CHECK(r.app.calStep() == 4 && r.app.calCanSkip());
+  r.press(BTN_B);
+  stand(1, -slope);  // faces away, so the counter's slope reads the other way
+  r.run(5000);
+  CHECK(r.app.calKind() == CAL_NONE);
+  CHECK(r.app.cal.edgeDone & Calibration::kAllSides);
+  r.app.setMode(MODE_LEVEL);
+  for (int q = 0; q < 4; q++) { stand(q, slope); NEAR(r.app.reading().edgeDeg, slope, 0.1); }
+  r.app.setMode(MODE_ANGLE);
+  stand(0, slope); r.press(BTN_B); r.run(2000);
+  stand(1, slope); NEAR(r.app.reading().bevel, 0.7f, 0.15);  // only the crooked print is left
+  r.roll(45 + slope + crooked[0]); r.run(3000); NEAR(r.app.reading().bevel, 45, 0.1);
+  // Skipping the last step treats the counter as level
+  r.app.startCal(CAL_SIDES);
+  for (int q = 0; q < 4; q++) stand(q, slope);
+  r.press(BTN_A);
+  CHECK(r.app.calKind() == CAL_NONE);
+  r.app.setMode(MODE_LEVEL);
+  stand(2, slope); NEAR(r.app.reading().edgeDeg, 0, 0.1);
+  // Cancelling changes nothing
+  float before = r.app.cal.edge[1];
+  r.app.startCal(CAL_SIDES); r.run(3000); r.press(BTN_A);
+  CHECK(r.app.calKind() == CAL_NONE && r.app.cal.edge[1] == before);
+}
+
+static void separateZeros() {
+  Rig r;
+  r.app.setMode(MODE_ANGLE); r.roll(2); r.press(BTN_B); r.run(1500);
+  CHECK(r.app.zeroed());
+  r.app.setMode(MODE_LEVEL); r.run(1500);
+  CHECK(!r.app.zeroed()); NEAR(r.app.reading().edgeDeg, 2, 0.05);
+  r.press(BTN_B); r.run(1500);
+  CHECK(r.app.zeroed()); NEAR(r.app.reading().edgeDeg, 0, 0.05);
+  r.up = tiltBy(1, -2); r.run(4000);
+  CHECK(!r.app.zeroed()); NEAR(r.app.reading().tilt.x, 1, 0.05);
+  r.press(BTN_B); r.run(1500);
+  CHECK(r.app.zeroed()); NEAR(r.app.reading().tilt.total, 0, 0.05);
+  for (int i = 0; i < 4; i++) r.press(BTN_A);  // round all the screens and back
+  CHECK(r.app.mode() == MODE_LEVEL && r.app.zeroed()); NEAR(r.app.reading().tilt.total, 0, 0.05);
+  r.roll(2); r.run(3000); CHECK(r.app.zeroed()); NEAR(r.app.reading().edgeDeg, 0, 0.05);
+  r.press(BTN_B, 900); r.run(500);  // clears this one only
+  CHECK(!r.app.zeroed()); NEAR(r.app.reading().edgeDeg, 2, 0.05);
+  r.app.setMode(MODE_ANGLE); r.run(100);
+  CHECK(r.app.zeroed()); NEAR(r.app.reading().fromTable, 0, 0.05);
+}
+
+static void smoothing() {
+  // Shaky hand: 0.5 degree tremor at 8 Hz plus sensor noise
+  Rig r;
+  r.noise = 0.003f;
+  r.app.setMode(MODE_LEVEL); r.roll(1); r.run(4000);
+  float lo = 99, hi = -99, last = r.app.reading().showEdge;
+  int changes = 0;
+  for (int i = 0; i < 500; i++) {
+    float a = (1 + 0.5f * sinf(i * 0.4f)) / kDeg;
+    r.up = Vec3(-sinf(a), cosf(a), 0); r.run(8);
+    float v = r.app.reading().edgeDeg;
+    lo = fminf(lo, v); hi = fmaxf(hi, v);
+    if (r.app.reading().showEdge != last) changes++, last = r.app.reading().showEdge;
+  }
+  printf("shake of 1.0 deg shows as %.2f deg, number changed %d times in 4 s\n", hi - lo, changes);
+  CHECK(hi - lo < 0.2f); CHECK(changes <= 4);
+  // and a real move still gets there
+  float a = 31 / kDeg;
+  r.up = Vec3(-sinf(a), cosf(a), 0); r.app.setMode(MODE_ANGLE); r.run(1000);
+  printf("1 s after a 30 deg move it reads within %.2f deg\n", fabsf(r.app.reading().fromTable - 31));
+  NEAR(r.app.reading().fromTable, 31, 1);
+  r.run(2000); NEAR(r.app.reading().fromTable, 31, 0.1);
+}
+
+static void buttonLabels() {
+  Rig r;
+  r.app.settings.screwSide = -1;
+  r.roll(90); r.run(500);  // buttons right of the screen is a quarter turn in this device
+  CHECK(r.app.calKind() == CAL_BUTTONS);
+  r.press(BTN_B);  // the upper one turns out to be B
+  CHECK(r.app.settings.screwSide == 1 && !r.app.settings.aUpper && r.app.settingsDirty);
+  int side;
+  // corner of B, the upper one: goes round clockwise with the tool
+  const int want[4] = {0, 1, 2, 3};
+  for (int k = 0; k < 4; k++) {
+    r.roll(90 + k * 90);
+    CHECK(r.app.buttonCorner(BTN_B, &side) == want[k]); CHECK(side == k);
+    CHECK(r.app.buttonCorner(BTN_A, &side) == (want[k] + 1) % 4);
+  }
+  // Not answered: gives up after a minute and does not ask again
+  Rig s; s.app.settings.screwSide = -1; s.run(62000);
+  CHECK(s.app.calKind() == CAL_NONE && s.app.settings.screwSide == -1);
+  s.run(2000); CHECK(s.app.calKind() == CAL_NONE);
+}
+
 static void firstStart() {
   Rig r;
   r.app.start();
@@ -371,7 +488,7 @@ static void firstStart() {
 }
 
 int main() {
-  firstStart();
+  firstStart(); photos(); sides(); separateZeros(); smoothing(); buttonLabels();
   touch(); halfTurn();
   math(); bladeAngle(); zeroWaitsForStill(); sixFace(); sixFaceRejectsWrongPose(); flipFlat(); flipEdge();
   calNeedsStill(); distance(); buttons(); history(); api(); sensorLoss(); rotation();

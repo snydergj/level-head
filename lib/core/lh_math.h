@@ -105,6 +105,59 @@ inline bool solveSixFace(const Vec3 r[6], AccelCal* out) {
   return true;
 }
 
+// Averages taken with the tool resting on each of its four sides, on one surface.
+// raw[q] is the side that is down when the tool is rolled q quarter turns clockwise.
+// back is one more reading on side backQ with the screen facing the other way, or
+// null to take the surface as level.
+//
+// The two causes of error come apart here. A sensor offset changes how strongly each
+// axis reads gravity when it points straight up and down, which a crooked side does not
+// (that is only a cosine). What is left as an angle is the side itself.
+inline bool solveSides(const Vec3 raw[4], const Vec3* back, int backQ, AccelCal* cal, float edge[4]) {
+  AccelCal c = *cal;
+  const int plus[2] = {3, 0}, minus[2] = {1, 2};  // sides on which device +x, +y point up / down
+  for (int i = 0; i < 2; i++) {
+    float hi = raw[plus[i]][c.axis[i]], lo = raw[minus[i]][c.axis[i]];
+    float g = c.sign[i] * (hi - lo) * 0.5f;
+    c.bias[i] = (hi + lo) * 0.5f;
+    if (g < 0.9f || g > 1.1f || fabsf(c.bias[i]) > 0.2f) return false;
+    c.scale[i] = 1 / g;
+  }
+  float t[4], slope = 0;
+  for (int q = 0; q < 4; q++) {
+    int e;
+    t[q] = edgeTilt(rollDeg(c.apply(raw[q])), &e);
+    if (e != q) return false;
+  }
+  if (back) {
+    int e;
+    float b = edgeTilt(rollDeg(c.apply(*back)), &e);
+    if (e != backQ) return false;
+    slope = (t[backQ] - b) / 2;
+  }
+  for (int q = 0; q < 4; q++)
+    if (fabsf(t[q] - slope) > 6) return false;
+  for (int q = 0; q < 4; q++) edge[q] = t[q] - slope;
+  *cal = c;
+  return true;
+}
+
+// How far along the vial the bubble sits, 0..1. Gentle in the middle, so that a
+// tenth of a degree is a small nudge and not a jump. 5 degrees reaches the end.
+inline float bubbleTravel(float deg) {
+  float d = fabsf(deg);
+  return d >= 5 ? 1 : 1.6f * d / (d + 3);
+}
+
+// A number that only moves on when the reading has clearly left the last step.
+struct Steady {
+  float v = 0;
+  float update(float x, float step, bool settled) {
+    if (fabsf(x - v) > step * (settled ? 0.6f : 0.75f)) v = roundf(x / step) * step;
+    return v;
+  }
+};
+
 struct Median5 {
   float v[5];
   int n = 0, at = 0;

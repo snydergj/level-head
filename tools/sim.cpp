@@ -15,6 +15,7 @@ using namespace lh;
 int main() {
   App app;
   app.settings.touch = false;
+  app.settings.screwSide = 0;
   app.net = {"LevelHead-4F2A", "km7r-4tzp", "192.168.4.1", ""};
   std::mt19937 rng(1);
   std::normal_distribution<float> nAcc(0, 0.0006f), nDist(0, 4);
@@ -36,6 +37,7 @@ int main() {
     std::string op;
     in >> op;
     if (op == "G") { in >> g.x >> g.y >> g.z; run(1200); }
+    else if (op == "P") { int q; in >> q; app.settings.screwSide = q; }
     else if (op == "D") { in >> dist; run(1200); }
     else if (op == "T") { uint32_t ms; in >> ms; run(ms); }
     else if (op == "B") { int n; uint32_t ms; in >> n >> ms; app.onButton((Button)n, true, t); run(ms); app.onButton((Button)n, false, t); run(60); }

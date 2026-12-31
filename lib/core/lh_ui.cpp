@@ -10,13 +10,26 @@ namespace lh {
 static constexpr uint16_t kBg = rgb(0x0A0E12), kPanel = rgb(0x25303A), kLine = rgb(0x4A5865);
 static constexpr uint16_t kText = rgb(0xF4F7F9), kDim = rgb(0x9DADBB), kVial = rgb(0xC6F135);
 static constexpr uint16_t kWarn = rgb(0xFF9A3D), kInk = rgb(0x10160A);
+static uint16_t kVialOr(uint16_t col) { return col == kInk ? kInk : kVial; }
 
-static void hints(Canvas& c, const char* a, const char* b, uint16_t col = kDim) {
-  char s[40];
-  snprintf(s, sizeof s, "A  %s", a);
-  c.text(12, 230, s, kSmall, col);
-  snprintf(s, sizeof s, "%s  B", b);
-  c.text(228, 230, s, kSmall, col, 2);
+// What each button does, in the corner next to that button, with a pointer to it.
+static void hints(Canvas& c, const App& app, const char* a, const char* b, uint16_t col = kText) {
+  for (int i = 0; i < 2; i++) {
+    const char* s = i ? b : a;
+    if (!s) continue;
+    int side, corner = app.buttonCorner(i ? BTN_B : BTN_A, &side);
+    bool right = corner < 2, top = corner == 0 || corner == 3;
+    int w = Canvas::width(s, kSmall), y = top ? 22 : 232;
+    if (side == 0 || side == 2) {  // pointer beside the word
+      int x = right ? 236 : 4, d = right ? -1 : 1;
+      for (int k = 0; k <= 9; k++) c.rect(x + d * k, y - 7 - k * 6 / 9, 1, 1 + 2 * (k * 6 / 9), kVialOr(col));
+      c.text(right ? 222 : 18, y, s, kSmall, col, right ? 2 : 0);
+    } else {  // pointer above or below the word
+      int x = right ? 236 - w / 2 : 4 + w / 2, tip = top ? 2 : 237, d = top ? 1 : -1;
+      for (int k = 0; k <= 7; k++) c.rect(x - k * 8 / 7, tip + d * k, 1 + 2 * (k * 8 / 7), 1, kVialOr(col));
+      c.text(x, top ? 27 : 226, s, kSmall, col, 1);
+    }
+  }
 }
 
 static void notice(Canvas& c, const char* title, const char* body) {
@@ -29,7 +42,7 @@ static void drawAngle(Canvas& c, const App& a) {
   if (!a.imuOk) return notice(c, "Motion sensor not found", "Restart the tool. If it stays, check the board.");
   if (!r.upright) {
     notice(c, "Stand it upright", "Angles are measured with the screen facing sideways.");
-    return hints(c, "Next", "Zero");
+    return hints(c, a, "Next", nullptr);
   }
   bool good = a.onTarget();
   uint16_t fg = good ? kInk : kText, dim = good ? kInk : kDim;
@@ -55,7 +68,7 @@ static void drawAngle(Canvas& c, const App& a) {
 
   bool table = a.settings.fromTable || r.onTable;
   char s[32];
-  snprintf(s, sizeof s, "%.1f\xB0", table ? r.fromTable : r.bevel);
+  snprintf(s, sizeof s, "%.1f\xB0", table ? r.showTable : r.showBevel);
   c.text(124, 142, s, kBig, fg, 1);
   c.text(120, 66, a.held() ? "HELD" : table ? "FROM TABLE" : "BLADE BEVEL", kSmall, dim, 1);
 
@@ -65,63 +78,65 @@ static void drawAngle(Canvas& c, const App& a) {
   } else if (good) {
     c.text(120, 172, "On target", kText_, kInk, 1);
   } else if (a.settings.targetOn) {
-    float d = a.settings.target - r.bevel;
+    float d = a.settings.target - r.showBevel;
     snprintf(s, sizeof s, "%s %.1f\xB0", d > 0 ? "Tilt" : "Back", fabsf(d));
     c.text(120, 172, s, kText_, kVial, 1);
     float shown = a.settings.fromTable ? 90 - a.settings.target : a.settings.target;
     snprintf(s, sizeof s, "Target %.1f\xB0", shown);
     c.text(120, 196, s, kSmall, kDim, 1);
   } else {
-    snprintf(s, sizeof s, table ? "Bevel %.1f\xB0" : "%.1f\xB0 from table", table ? r.bevel : r.fromTable);
+    snprintf(s, sizeof s, table ? "Bevel %.1f\xB0" : "%.1f\xB0 from table", table ? r.showBevel : r.showTable);
     c.text(120, 172, s, kText_, kDim, 1);
   }
   if (!a.zeroed() && !good) c.text(120, 196, "Not zeroed", kSmall, kWarn, 1);
-  hints(c, "Next", "Zero", dim);
+  hints(c, a, "Next", "Zero", good ? kInk : kText);
 }
 
 static void drawLevel(Canvas& c, const App& a) {
   const Reading& r = a.reading();
   if (!a.imuOk) return notice(c, "Motion sensor not found", "Restart the tool. If it stays, check the board.");
   uint8_t unit = a.settings.slope;
+  const char* tag = a.held() ? "HELD" : a.zeroed() ? "Zero set" : nullptr;
   if (r.flat) {
     // Show the tilt the way the picture is turned.
-    float x, y;
+    float x, y, tx, ty;
     a.pictureTilt(&x, &y);
-    bool good = r.tilt.total < 0.15f;
+    a.pictureTilt(&tx, &ty, true);
+    bool good = r.showTotal < 0.15f;
     const float cx = 120, cy = 74, R = 64;
     c.disc(cx, cy, R, good ? kVial : kPanel);
     float d = sqrtf(x * x + y * y), px = 0, py = 0;
     if (d > 0.001f) {
-      float m = fminf(d / 5, 1);         // 5 degrees reaches the rim
-      m = powf(m, 0.6f) * (R - 18);      // more movement near level
+      float m = bubbleTravel(d) * (R - 18);
       px = x / d * m;
       py = y / d * m;                    // the bubble goes to the high side
     }
     c.arc(cx, cy, 23, 2, 0, 360, good ? kInk : kLine);
     c.disc(cx + px, cy - py, 17, good ? kInk : kVial);
     char s[48];
-    c.text(66, 188, slopeText(x, unit, unit == SLOPE_DEG || unit == SLOPE_PERCENT).c_str(), kMid, kText, 1);
-    c.text(174, 188, slopeText(y, unit, unit == SLOPE_DEG || unit == SLOPE_PERCENT).c_str(), kMid, kText, 1);
-    c.text(66, 208, "side to side", kSmall, kDim, 1);
-    c.text(174, 208, "top to bottom", kSmall, kDim, 1);
-    snprintf(s, sizeof s, "%s", a.held() ? "HELD" : unit == SLOPE_IN_FT ? "in/ft" : unit == SLOPE_MM_M ? "mm/m" : "");
-    c.text(228, 24, s, kSmall, a.held() ? kWarn : kDim, 2);
+    c.text(66, 188, slopeText(tx, unit, unit == SLOPE_DEG || unit == SLOPE_PERCENT).c_str(), kMid, kText, 1);
+    c.text(174, 188, slopeText(ty, unit, unit == SLOPE_DEG || unit == SLOPE_PERCENT).c_str(), kMid, kText, 1);
+    const char* per = unit == SLOPE_IN_FT ? ", in/ft" : unit == SLOPE_MM_M ? ", mm/m" : "";
+    snprintf(s, sizeof s, "across%s", per);
+    c.text(66, 206, s, kSmall, kDim, 1);
+    snprintf(s, sizeof s, "up-down%s", per);
+    c.text(174, 206, s, kSmall, kDim, 1);
   } else {
-    float e = r.edgeDeg;  // clockwise roll: the left side is high
-    bool good = fabsf(e) < 0.15f;
+    float e = r.edgeDeg, shown = r.showEdge;  // clockwise roll: the left side is high
+    bool good = fabsf(shown) < 0.15f;
     c.capsule(42, 198, 56, 26, good ? kVial : kPanel);
-    float m = fminf(fabsf(e) / 5, 1);
-    m = powf(m, 0.6f) * 74 * (e > 0 ? -1 : 1);
+    float m = bubbleTravel(e) * 74 * (e > 0 ? -1 : 1);
     c.capsule(120 + m - 10, 120 + m + 10, 56, 15, good ? kInk : kVial);
     for (int s = -1; s <= 1; s += 2) c.line(120 + s * 31, 32, 120 + s * 31, 80, 2, good ? kInk : kDim);
-    std::string big = slopeText(fabsf(e), unit, unit == SLOPE_DEG);
+    std::string big = slopeText(fabsf(shown), unit, unit == SLOPE_DEG);
     c.text(unit == SLOPE_DEG ? 124 : 120, 168, big.c_str(), kBig, kText, 1);
     const char* side = good ? "Level" : e > 0 ? "Left side high" : "Right side high";
-    c.text(120, 198, a.held() ? "HELD" : side, kText_, a.held() ? kWarn : good ? kVial : kDim, 1);
+    c.text(120, 198, side, kText_, good ? kVial : kDim, 1);
     if (unit != SLOPE_DEG)
       c.text(228, 112, unit == SLOPE_PERCENT ? "%" : unit == SLOPE_IN_FT ? "in/ft" : "mm/m", kSmall, kDim, 2);
   }
-  hints(c, "Next", a.held() ? "Go" : "Hold");
+  if (tag) c.text(120, 231, tag, kSmall, a.held() ? kWarn : kVial, 1);
+  hints(c, a, "Next", "Zero");
 }
 
 static void drawDistance(Canvas& c, const App& a) {
@@ -162,14 +177,14 @@ static void drawDistance(Canvas& c, const App& a) {
     }
     c.text(120, 192, a.settings.metric ? "\xB1 25 mm" : "\xB1 1 in", kSmall, kDim, 1);
   }
-  hints(c, "Next", a.held() ? "Go" : "Hold");
+  hints(c, a, "Next", a.held() ? "Go" : "Hold");
 }
 
 static void drawPhone(Canvas& c, const App& a) {
   bool two = a.phonePageTwo();
   std::string ip = a.net.staIp.empty() ? a.net.apIp : a.net.staIp;
   std::string q = two ? "http://" + ip : "WIFI:T:WPA;S:" + a.net.ssid + ";P:" + a.net.pass + ";;";
-  c.text(120, 24, two ? "2. Open the app" : "1. Join its Wi-Fi", kText_, kText, 1);
+  c.text(120, 24, two ? "Open the app" : "Join its Wi-Fi", kSmall, kText, 1);
   static std::string made;  // working out the code is slow, so keep the last one
   static qrcodegen::QrCode qr = qrcodegen::QrCode::encodeText("", qrcodegen::QrCode::Ecc::LOW);
   if (q != made) {
@@ -187,16 +202,17 @@ static void drawPhone(Canvas& c, const App& a) {
     c.text(120, y0 + side + 20, a.net.ssid.c_str(), kSmall, kDim, 1);
     c.text(120, y0 + side + 42, a.net.pass.c_str(), kText_, kVial, 1);
   }
-  hints(c, "Next", two ? "Back" : "Step 2");
+  hints(c, a, "Next", two ? "Wi-Fi" : "App");
 }
 
 static void drawCal(Canvas& c, const App& a) {
   char s[48];
-  const char* name = a.calKind() == CAL_SIX ? "Sensor setup" : a.calKind() == CAL_FLIP ? "Level setup" : "Distance setup";
+  static const char* names[] = {"", "Flat level setup", "Sensor setup", "Distance setup", "Side setup", "Button labels"};
+  const char* name = names[a.calKind()];
   if (a.calSteps() > 1) snprintf(s, sizeof s, "%s  %d of %d", name, a.calStep() + 1, a.calSteps());
   else snprintf(s, sizeof s, "%s", name);
-  c.text(120, 42, s, kSmall, kDim, 1);
-  c.wrap(120, 88, 206, 30, a.calPrompt().c_str(), kText_, kText);
+  c.text(120, 50, s, kSmall, kDim, 1);
+  c.wrap(120, 90, 206, 30, a.calPrompt().c_str(), kText_, kText);
   if (a.calKind() == CAL_SIX && a.calStep() < 4) {
     // Mark the edge that has to point up.
     int e = a.calStep();
@@ -206,8 +222,11 @@ static void drawCal(Canvas& c, const App& a) {
     c.capsule(40, 200, 184, 5, kPanel);
     c.capsule(40, 40 + 160 * a.calProgress(), 184, 5, kVial);
     c.text(120, 214, "Hold still", kSmall, kVial, 1);
+  } else if (a.calKind() == CAL_BUTTONS) {
+    // Point at the buttons: they are to the right of the picture.
+    for (int y : {28, 212}) c.disc(226, y, y == 28 ? 10 : 6, y == 28 ? kVial : kLine);
   } else {
-    hints(c, "Cancel", "Ready");
+    hints(c, a, a.calCanSkip() ? "Skip" : "Cancel", a.calKind() == CAL_SIDES && !a.calCanSkip() ? nullptr : "Ready");
   }
 }
 

@@ -72,7 +72,7 @@ nav [aria-current=page]{color:var(--text);box-shadow:inset 0 3px var(--vial)}
     <button data-mode="angle">Angle</button><button data-mode="level">Level</button><button data-mode="distance">Distance</button>
   </div>
   <div id="dial"><svg id="art" viewBox="0 0 320 140" aria-hidden="true"></svg><div id="read"></div></div>
-  <div class="row"><button id="zero">Zero</button><button id="hold">Hold</button><button id="save" class="go">Save</button></div>
+  <div class="row"><button id="zero">Zero</button><button id="unzero">Clear zero</button><button id="hold">Hold</button><button id="save" class="go">Save</button></div>
   <div id="targets">
     <h2>Target bevel</h2>
     <p>0° is a blade square to the table. The tool turns green when you hit the target.</p>
@@ -102,12 +102,15 @@ nav [aria-current=page]{color:var(--text);box-shadow:inset 0 3px var(--vial)}
 </section>
 <section id="p-setup" hidden>
   <h2>Calibrate</h2>
-  <p>Do sensor setup once, after the tool is in its case. Then do level setup.</p>
-  <div class="field"><span>Sensor setup<small id="c-six"></small></span><button data-cal="six">Start</button></div>
-  <div class="field"><span>Level setup<small id="c-flip"></small></span><button data-cal="flip">Start</button></div>
+  <p>Do side setup first, with the tool in its case. It clears flat level setup, so do that second.</p>
+  <div class="field"><span>Side setup<small id="c-sides"></small></span><button data-cal="sides">Start</button></div>
+  <div class="field"><span>Flat level setup<small id="c-flip"></small></span><button data-cal="flip">Start</button></div>
+  <div class="field"><span>Button labels<small id="c-buttons"></small></span><button data-cal="buttons">Start</button></div>
   <div class="field"><span>Distance setup<small id="c-distance"></small></span><button data-cal="distance">Start</button></div>
   <div class="field"><label for="s-knownMm">Known distance<small>Used by distance setup, <span class="unit"></span></small></label><input id="s-knownMm" type="number" inputmode="decimal" step="any"></div>
+  <div class="field"><span>Sensor direction<small id="c-six"></small></span><button data-cal="six">Start</button></div>
   <h2>Measuring</h2>
+  <div class="field"><label for="s-smooth">Smoothing<small>Steadier also means slower to settle</small></label><select id="s-smooth"><option value="0">Quick</option><option value="1">Normal</option><option value="2">Very steady</option></select></div>
   <div class="field"><label for="s-metric">Units</label><select id="s-metric"><option value="false">Inches</option><option value="true">Millimeters</option></select></div>
   <div class="field"><label for="s-fromTable">Blade angle shown</label><select id="s-fromTable"><option value="false">Bevel, 0 = square</option><option value="true">From table, 90 = square</option></select></div>
   <div class="field"><label for="s-tolerance">On target within</label><select id="s-tolerance"><option value="0.1">0.1°</option><option value="0.2">0.2°</option><option value="0.5">0.5°</option><option value="1">1°</option></select></div>
@@ -122,7 +125,7 @@ nav [aria-current=page]{color:var(--text);box-shadow:inset 0 3px var(--vial)}
   <div class="field"><label for="s-brightness">Brightness</label><input id="s-brightness" type="range" min="5" max="100" step="5"></div>
   <div class="field"><label for="s-dimAfterS">Dim after</label><select id="s-dimAfterS"><option value="60">1 minute</option><option value="180">3 minutes</option><option value="600">10 minutes</option><option value="0">Never</option></select></div>
   <div class="field"><label for="s-autoRotate">Turn the picture upright</label><input type="checkbox" id="s-autoRotate"></div>
-  <div class="field"><label for="s-flip">Flip the picture<small>Use this if it is upside down. Sensor setup should be done after</small></label><input type="checkbox" id="s-flip"></div>
+  <div class="field"><label for="s-flip">Flip the picture<small>Use this if it is upside down. Then run side setup again</small></label><input type="checkbox" id="s-flip"></div>
   <h2>Shop Wi-Fi</h2>
   <p id="wifiNow">Optional. Lets your phone stay on your normal network. The tool’s own Wi-Fi keeps working.</p>
   <div class="field"><label for="ssid">Network name</label><input id="ssid" autocomplete="off" autocapitalize="none" maxlength="32"></div>
@@ -139,7 +142,7 @@ nav [aria-current=page]{color:var(--text);box-shadow:inset 0 3px var(--vial)}
 <div id="cal" role="dialog" aria-modal="true" aria-labelledby="calText" hidden>
   <div class="sub" id="calStep"></div><h1 id="calText"></h1>
   <div class="bar"><i id="calBar"></i></div>
-  <div class="row"><button id="calCancel">Cancel</button><button id="calNext" class="go">Ready</button></div>
+  <div class="row"><button id="calCancel">Cancel</button><button id="calSkip" hidden>Skip</button><button id="calNext" class="go">Ready</button></div>
 </div>
 <div id="toast" role="status" hidden></div>
 <script>
@@ -173,6 +176,17 @@ function inch(mm){let e=Math.round(mm/25.4*8),w=Math.floor(e/8),n=e%8,d=8;while(
 function distText(mm){if(cfg&&cfg.metric)return Math.round(mm)+" mm";const f=inch(mm);return(f.w||!f.n?f.w:"")+(f.n?(f.w?" ":"")+f.n+"/"+f.d:"")+" in"}
 const bevelText=b=>cfg&&cfg.fromTable?deg(90-b)+" from table":deg(b)+" bevel";
 
+// The tool answers about 8 times a second. V glides between answers so the picture moves smoothly.
+const V={bevel:0,x:0,y:0,edge:0};let vMode="",artOf=()=>"";
+function glide(){
+  if(S&&!document.hidden&&!$("p-gauge").hidden){
+    const T={bevel:S.angle.bevel,x:S.level.x,y:S.level.y,edge:S.level.edge},key=S.mode+S.level.flat,jump=key!==vMode;vMode=key;let moved=jump;
+    for(const k in V){const d=T[k]-V[k];if(jump||Math.abs(d)<.005)V[k]=T[k];else{V[k]+=d*.14;moved=true}}
+    if(moved)$("art").innerHTML=artOf();
+  }
+  requestAnimationFrame(glide);
+}
+
 // The angle dial uses the same scale as the tool's own screen: 0 to 60 degrees of bevel.
 function angleArt(b,target,hit){
   const p=(v,r)=>{const a=(140-Math.min(v,60)*100/60)*Math.PI/180;return[160+Math.cos(a)*r,158-Math.sin(a)*r]};
@@ -184,13 +198,13 @@ function angleArt(b,target,hit){
   if(b!==null){const t=p(b,140);s+=`<circle cx="${t[0]}" cy="${t[1]}" r="10" fill="${hit?"#10160a":"#f4f7f9"}"/>`}
   return s;
 }
-const ease=v=>Math.sign(v)*Math.pow(Math.min(Math.abs(v)/5,1),.6);
+const ease=v=>{const d=Math.abs(v);return Math.sign(v)*(d>=5?1:1.6*d/(d+3))};
 function flatArt(l){
-  const d=Math.hypot(l.x,l.y),m=ease(d)*48,x=d>.001?l.x/d*m:0,y=d>.001?l.y/d*m:0,ok=l.total<.15;
+  const d=Math.hypot(V.x,V.y),m=ease(d)*48,x=d>.001?V.x/d*m:0,y=d>.001?V.y/d*m:0,ok=l.showTotal<.15;
   return`<circle cx="160" cy="70" r="66" fill="${ok?"#c6f135":"#25303a"}"/><circle cx="160" cy="70" r="22" fill="none" stroke="${ok?"#10160a":"#a9b7c4"}" stroke-width="2"/><circle cx="${160+x}" cy="${70-y}" r="16" fill="${ok?"#10160a":"#c6f135"}"/>`;
 }
 function edgeArt(e){
-  const ok=Math.abs(e)<.15,x=160-ease(e)*96;
+  const ok=Math.abs(e)<.15,x=160-ease(V.edge)*96;
   return`<rect x="16" y="42" width="288" height="60" rx="30" fill="${ok?"#c6f135":"#25303a"}"/><rect x="${x-28}" y="54" width="56" height="36" rx="18" fill="${ok?"#10160a":"#c6f135"}"/><path d="M122 42v60M198 42v60" stroke="${ok?"#10160a":"#a9b7c4"}" stroke-width="2"/>`;
 }
 
@@ -199,10 +213,10 @@ function draw(){
   const m=S.mode, a=S.angle, l=S.level, d=S.distance;
   all("#modes button",b=>b.setAttribute("aria-pressed",b.dataset.mode===m));
   $("targets").hidden=m!=="angle";
-  $("zero").hidden=m!=="angle";
+  $("zero").hidden=m!=="angle"&&m!=="level";$("unzero").hidden=$("zero").hidden||!S.zeroed;
   $("hold").textContent=S.held?"Release":"Hold";
   $("hold").classList.toggle("on",S.held);
-  let art="",h="",hit=false;
+  let art=null,h="",hit=false;
   const note=(t,b)=>`<div class="act warn">${t}</div><div class="sub">${b}</div>`;
   if(m==="phone")h=note("Tool is showing its Wi-Fi code","Pick what to measure above.");
   else if(m!=="distance"&&!S.imu)h=note("Motion sensor not found","Restart the tool. If it stays, check the board.");
@@ -211,26 +225,26 @@ function draw(){
     if(!a.upright)h=note("Stand it upright","Angles are measured with the screen facing sideways.");
     else{
       const table=cfg.fromTable||a.onTable; hit=a.onTarget;
-      art=angleArt(a.onTable?null:a.bevel,cfg.targetOn?cfg.target:null,hit);
-      h=`<div class="sub">${S.held?"Held":table?"From table":"Blade bevel"}</div><div class="big">${deg(table?a.fromTable:a.bevel)}</div>`;
-      const off=cfg.target-a.bevel;
+      art=()=>angleArt(a.onTable?null:V.bevel,cfg.targetOn?cfg.target:null,hit);
+      h=`<div class="sub">${S.held?"Held":table?"From table":"Blade bevel"}</div><div class="big">${deg(table?a.showTable:a.showBevel)}</div>`;
+      const off=cfg.target-a.showBevel;
       h+=a.onTable?`<div class="act">Zeroed</div><div class="sub">Now move it to the blade</div>`
         :hit?`<div class="act" style="color:inherit">On target</div>`
         :cfg.targetOn?`<div class="act">${off>0?"Tilt":"Back"} ${deg(Math.abs(off))}</div><div class="sub">Target ${bevelText(cfg.target)}</div>`
-        :`<div class="sub">${table?deg(a.bevel)+" bevel":deg(a.fromTable)+" from table"}</div>`;
+        :`<div class="sub">${table?deg(a.showBevel)+" bevel":deg(a.showTable)+" from table"}</div>`;
       if(!S.zeroed&&!hit)h+=`<div class="sub warn">Not zeroed. Set it on the table and press Zero.</div>`;
     }
   }else if(m==="level"){
-    if(l.flat){art=flatArt(l);h=`<div class="two"><div><b>${slope(l.x)}</b><span class="sub">side to side</span></div><div><b>${slope(l.y)}</b><span class="sub">top to bottom</span></div></div>`}
-    else{art=edgeArt(l.edge);const s=slope(Math.abs(l.edge)).split(" ");h=`<div class="big">${s[0]}${s[1]?`<small> ${s[1]}</small>`:""}</div><div class="sub">${Math.abs(l.edge)<.15?"Level":l.edge>0?"Left side high":"Right side high"}</div>`}
-    if(S.held)h+=`<div class="sub warn">Held</div>`;
+    if(l.flat){art=()=>flatArt(l);h=`<div class="two"><div><b>${slope(l.showX)}</b><span class="sub">across</span></div><div><b>${slope(l.showY)}</b><span class="sub">up-down</span></div></div>`}
+    else{art=()=>edgeArt(l.showEdge);const s=slope(Math.abs(l.showEdge)).split(" ");h=`<div class="big">${s[0]}${s[1]?`<small> ${s[1]}</small>`:""}</div><div class="sub">${Math.abs(l.showEdge)<.15?"Level":l.showEdge>0?"Left side high":"Right side high"}</div>`}
+    if(S.held)h+=`<div class="sub warn">Held</div>`;else if(S.zeroed)h+=`<div class="act" style="font-size:20px">Zero set. Measured from your zero.</div>`;
   }else if(!d.valid)h=note("No target","Aim at a flat, light surface within about 4 m.");
   else if(d.mm-cfg.bodyMm<40)h=note("Too close","It cannot measure closer than 40 mm (1 5/8 in).");
   else{
     const f=inch(d.mm);
     h=`<div class="sub">${S.held?"Held":"Distance"}</div><div class="big">${cfg.metric?Math.round(d.mm)+"<small> mm</small>":(f.w||!f.n?f.w:"")+(f.n?`<small> ${f.n}/${f.d}</small>`:"")+"<small> in</small>"}</div><div class="sub">${cfg.metric?"± 25 mm":Math.round(d.mm)+" mm, ± 1 in"}. Good for rough layout, not for setting a fence.</div>`;
   }
-  $("art").innerHTML=art;$("art").style.display=art?"":"none";$("read").innerHTML=h;
+  artOf=art||(()=>"");$("art").innerHTML=artOf();$("art").style.display=art?"":"none";$("read").innerHTML=h;
   $("dial").classList.toggle("hit",hit);
   if(hit&&!lastHit){if(navigator.vibrate)navigator.vibrate(60);if($("beep").checked)beep()}
   lastHit=hit;
@@ -239,11 +253,14 @@ function draw(){
   const c=S.cal, open=c.kind!=="none";
   if($("cal").hidden===open){$("cal").hidden=!open;if(open)$("calNext").focus()}
   if(open){
-    $("calStep").textContent=c.steps>1?`Step ${c.step} of ${c.steps}`:"Distance setup";
+    $("calStep").textContent=c.steps>1?`Step ${c.step} of ${c.steps}`:c.kind==="buttons"?"Button labels":"Distance setup";
     $("calText").textContent=c.prompt;$("calBar").style.width=c.progress*100+"%";
+    $("calNext").hidden=c.kind==="buttons"||(c.auto&&!c.busy);$("calSkip").hidden=!c.skip;
     $("calNext").disabled=c.busy;$("calNext").textContent=c.busy?"Hold still":"Ready";
   }
-  $("c-six").textContent=c.sensorDone?"Done":"Not done yet. 6 positions, about a minute";
+  $("c-sides").textContent=c.sidesDone?`Done. Sensor was ${c.sensorOff}° off. Case sides differ by ${c.caseOff}°`:"Not done yet. Turns the tool through all 4 sides";
+  $("c-buttons").textContent=c.buttonsDone?"Done":"Not done yet. Shows labels next to the buttons";
+  $("c-six").textContent="Only needed if tilt reads the wrong way. Clears the setups above";
   $("c-flip").textContent=c.levelDone?"Done":"Not done yet. 2 positions";
   $("c-distance").textContent=c.distanceDone?"Done":"Not done yet. 1 position";
   $("touchBox").hidden=!cfg.touch;$("touchNow").textContent=`A ${S.touch[0]}%, B ${S.touch[1]}%. Triggers at ${cfg.touchLevel}%`;
@@ -271,14 +288,14 @@ all("[id^=s-]",e=>e.addEventListener("change",act(async()=>{
   if(k==="metric"||k==="slope")drawRecs();
 })));
 
-const recText=r=>r.mode==="angle"?bevelText(r.bevel)+(r.zeroed?"":" (not zeroed)"):r.mode==="distance"?distText(r.mm):r.flat?slope(r.x)+", "+slope(r.y):slope(Math.abs(r.x))+(Math.abs(r.x)<.15?"":r.x>0?" left high":" right high");
+const recText=r=>r.mode==="angle"?bevelText(r.bevel)+(r.zeroed?"":" (not zeroed)"):r.mode==="distance"?distText(r.mm):(r.flat?slope(r.x)+", "+slope(r.y):slope(Math.abs(r.x))+(Math.abs(r.x)<.15?"":r.x>0?" left high":" right high"))+(r.zeroed?" from zero":"");
 const when=r=>r.time?new Date(r.time*1000).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"Time not known";
 const names={angle:"Angle",level:"Level",distance:"Distance"};
 function drawRecs(){
   const box=$("recs");
   if(box.contains(document.activeElement)&&document.activeElement.tagName==="INPUT")return;
   box.textContent="";$("csv").disabled=$("clear").disabled=!recs.length;
-  if(!recs.length){box.innerHTML='<p style="margin-top:20px">Nothing saved yet. Press Save on the Gauge page, or hold button A on the tool.</p>';return}
+  if(!recs.length){box.innerHTML='<p style="margin-top:20px">Nothing saved yet. Press Save on the Gauge page, or hold the Next button on the tool.</p>';return}
   for(const r of recs.slice().reverse()){
     const d=document.createElement("div");d.className="rec";
     d.innerHTML='<div><b></b><small></small></div><div class="row"><input maxlength="31" placeholder="Add a note"><button class="quiet">Delete</button></div>';
@@ -319,7 +336,7 @@ function page(p){["gauge","plan","history","setup"].forEach(n=>$("p-"+n).hidden=
 all("nav button",b=>b.onclick=()=>page(b.dataset.page));
 all("#modes button",b=>b.onclick=act(()=>cmd("mode",{mode:b.dataset.mode})));
 $("zero").onclick=act(()=>cmd("zero"));$("hold").onclick=act(()=>cmd("hold"));$("save").onclick=act(()=>cmd("save"));
-$("calNext").onclick=act(()=>cmd("next"));$("calCancel").onclick=act(()=>cmd("cancel"));
+$("unzero").onclick=act(()=>cmd("clearZero"));$("calSkip").onclick=act(()=>cmd("skip"));$("calNext").onclick=act(()=>cmd("next"));$("calCancel").onclick=act(()=>cmd("cancel"));
 all("[data-cal]",b=>b.onclick=act(()=>cmd("calibrate",{kind:b.dataset.cal})));
 PRESETS.forEach(t=>{const b=document.createElement("button");b.dataset.t=t;b.textContent=t+"°";b.onclick=act(()=>setCfg({target:t,targetOn:true}));$("chips").append(b)});
 $("setCustom").onclick=act(async()=>{const v=$("custom").value;if(v===""||+v<0||+v>90)return toast("Enter an angle from 0 to 90");await setCfg({target:+v,targetOn:true});$("custom").value=""});
@@ -364,7 +381,7 @@ async function loop(){
   }catch(e){if(++misses>2){$("link").hidden=false;clockSent=false;setRev=histRev=-1}}
   setTimeout(loop,misses?1000:$("p-gauge").hidden&&$("cal").hidden?500:120);
 }
-drawPlan();loop();
+drawPlan();loop();glide();
 </script>
 </body>
 </html>

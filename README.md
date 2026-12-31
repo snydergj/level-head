@@ -7,8 +7,8 @@ phone can control it from its browser.
 ![Tool screens](docs/screens.png)
 ![Phone app](docs/phone.png)
 
-**Status: 0.2.1.** It compiles and passes its tests on a PC. Testing on a real board has just
-started, and the touch screws have not been tried on one yet, so expect to fix a thing or two. The pictures come from the simulator.
+**Status: 0.3.0.** It runs on a real board in its printed case. The newest changes are tested on
+a PC first, so expect to fix a thing or two. The pictures come from the simulator.
 
 ## What it can and cannot do
 
@@ -63,22 +63,35 @@ who can publish to this repository can update the tool.
 
 ## Buttons
 
-| Screen | A press | B press | B hold |
+The screen shows what each button does, right next to it, and the labels move as you turn the
+tool. The first time, it asks you to stand it with the buttons on the right and touch the upper
+one, so it knows where they are and how they are wired.
+
+| Screen | Next button | Other button | Hold the other button |
 |---|---|---|---|
 | Angle | next screen | zero | clear zero |
-| Level | next screen | hold reading | level setup |
+| Level, on edge or flat | next screen | zero | clear zero |
 | Distance | next screen | hold reading | distance setup |
-| Phone | next screen | join code / app code | sensor setup |
+| Wi-Fi code | next screen | join code / app code | side setup |
 
-Hold A to save a measurement. With touch screws, a hold acts when you let go. During setup, B means ready and A cancels.
+Hold Next to save a measurement. The angle, the edge level and the flat level each keep their own
+zero while you switch screens. Zeros are forgotten when the power goes off.
 
 ## Calibrate, in this order
 
-1. **Sensor setup**, once, with the tool in its case. Six positions, roughly square is fine.
-   It also learns how the sensor is mounted, so it corrects any wrong guess about its direction.
-2. **Level setup.** Two readings on the same spot, turned end for end. Repeat for each edge
-   you use as a level.
+1. **Side setup**, with the tool in its case. Stand it on each of its four sides on one flat
+   surface. It measures by itself when you let go. Last, it asks you to turn the screen away from
+   you, which separates a sloping counter from an error in the tool. It removes the motion
+   sensor's own offset and stores a correction for each side. The phone app then shows how much
+   came from the sensor and how much from the case.
+2. **Flat level setup.** Two readings lying flat on the same spot, turned end for end.
 3. **Distance setup.** One reading at a known distance, 12 in unless you change it.
+
+The per-side corrections apply to the level. The blade angle gets the sensor correction only,
+because the tool cannot tell which side is touching the blade. Zero it on the same side you will
+put against the blade, and a crooked side cancels out.
+
+**Sensor direction** is a six-position setup, needed only if tilt reads the wrong way.
 
 ## Phone app
 
@@ -109,8 +122,7 @@ To publish an update, raise the number in `VERSION` and push to `main`.
 Screen, motion sensor and power pins come from
 [Waveshare's schematic](https://files.waveshare.com/wiki/ESP32-S3-LCD-1.3/ESP32S3_1.3inch.pdf)
 and were compared with other published firmware for this board. The
-[board page](https://www.waveshare.com/wiki/ESP32-S3-LCD-1.3) lists its features. Still a guess
-until tried: which way round the motion sensor sits. Sensor setup measures it. There is no battery gauge yet,
+[board page](https://www.waveshare.com/wiki/ESP32-S3-LCD-1.3) lists its features.  There is no battery gauge yet,
 because sources disagree on how the board measures it.
 
 ## Other people's work in here

@@ -22,7 +22,7 @@ static Qmi8658 imu;
 static bool imuUp = false;
 static VL53L1X tof;
 static bool tofUp = false, tofNarrow = false;
-static uint32_t imuRetry = 0, tofRetry = 0, tofSeen = 0, lastDraw = 0, saveAt = 0;
+static uint32_t imuRetry = 0, tofRetry = 0, tofSeen = 0, saveAt = 0;
 static Preferences prefs;
 
 // Keep a new version only once it has proved it runs (see loop). Until then the
@@ -189,6 +189,16 @@ static void draw() {
   }
 }
 
+// The screen has its own task, so sending a picture never holds up the sensors or buttons.
+static void drawTask(void*) {
+  TickType_t next = xTaskGetTickCount();
+  while (true) {
+    draw();
+    vTaskDelay(pdMS_TO_TICKS(5));
+    vTaskDelayUntil(&next, pdMS_TO_TICKS(40));
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   Serial.println("\nLevel Head " LH_VERSION);
@@ -210,6 +220,8 @@ void setup() {
   Wire.setTimeOut(20);
   Wire1.setTimeOut(20);
   netBegin();
+  if (xTaskCreatePinnedToCore(drawTask, "screen", 8192, nullptr, 1, nullptr, 0) != pdPASS)
+    Serial.println("screen task did not start");
 }
 
 void loop() {
@@ -219,10 +231,6 @@ void loop() {
     Lock l;
     readButtons(now);
     app.tick(now);
-  }
-  if (now - lastDraw >= 66) {
-    lastDraw = now;
-    draw();
   }
   saveChanges();
   netLoop();

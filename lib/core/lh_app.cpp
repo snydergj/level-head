@@ -9,7 +9,8 @@ static constexpr uint32_t kStillMs = 900, kPendingMs = 5000, kLongMs = 700, kDeb
 static constexpr uint32_t kTouchDebounceMs = 50, kTouchMaxMs = 3000, kJoltMs = 300;
 static constexpr uint32_t kAccelSampleMs = 1200, kDistSampleMs = 2500, kSampleGiveUpMs = 8000;
 static const char* kModes[] = {"angle", "level", "distance", "phone"};
-static const char* kCals[] = {"none", "flip", "six", "distance"};
+static const char* kCals[] = {"none", "flip", "six", "distance", "sides", "buttons"};
+static constexpr uint32_t kTurnMs = 6000, kAskMs = 60000;
 static const char* kSlopes[] = {"deg", "percent", "in_ft", "mm_m"};
 
 const char* modeName(Mode m) { return kModes[m]; }
@@ -38,7 +39,8 @@ void turnHalf(Calibration& c) {
     c.edge[i] = c.edge[i + 2];
     c.edge[i + 2] = t;
   }
-  c.edgeDone = (c.edgeDone << 2 | c.edgeDone >> 2) & 15;
+  uint8_t e = c.edgeDone & 15;
+  c.edgeDone = (c.edgeDone & ~15) | ((e << 2 | e >> 2) & 15);
 }
 
 // ---------- samples ----------
@@ -51,15 +53,25 @@ void App::onAccel(const Vec3& raw, uint32_t ms) {
   Vec3 u = cal.accel.apply(raw);
   float g = u.len();
   if (!haveUp_) {
-    up_ = u;
+    up_ = fast_ = u;
+    lag_ = Vec3(0, 0, 0);
     haveUp_ = true;
     movedAt_ = ms;
   }
-  // Follow big moves quickly, average hard once it settles.
-  float err = (u - up_).len();
+  // For show: glide. The average miss tells a real move from shake and noise, because
+  // shake averages out. Real moves speed the glide up, noise does not.
+  static const float kSmooth[] = {0.4f, 1, 2};
+  float gain = kSmooth[settings.smooth];
+  lag_ = lag_ + ((u - up_) - lag_) * (1 - expf(-dt / 120));
+  float glide = 800 * gain / (1 + lag_.len() / (0.012f * gain));
+  if (glide < 70 * gain) glide = 70 * gain;
+  up_ = up_ + (u - up_) * (1 - expf(-dt / glide));
+
+  // For deciding: follow big moves quickly, average once it settles.
+  float err = (u - fast_).len();
   float tau = err > 0.05f ? 18 : err > 0.015f ? 62 : 260;
   float k = 1 - expf(-dt / tau);
-  up_ = up_ + (u - up_) * k;
+  fast_ = fast_ + (u - fast_) * k;
   if (err > 0.015f || g < 0.85f || g > 1.15f) movedAt_ = ms;
   if (err > 0.15f) {
     joltAt_ = ms;
@@ -70,10 +82,28 @@ void App::onAccel(const Vec3& raw, uint32_t ms) {
   bool was = still_;
   still_ = ms - movedAt_ >= kStillMs;
   if (was && !still_) wake();
+  if (ms - movedAt_ < 300) {
+    stillN_ = 0;
+  } else {
+    if (stillN_ == 0) stillSum_ = Vec3(0, 0, 0);
+    if (stillN_ < 1000) stillSum_ = stillSum_ + u, stillN_++;
+  }
 
-  if (sampling_ && (calKind_ == CAL_SIX || calKind_ == CAL_FLIP)) {
+  if (calKind_ == CAL_SIDES && !sampling_ && still_ && (calStep_ < 4 || (turning_ && ms - calAt_ > kTurnMs))) {
+    int e;
+    float t = edgeTilt(rollDeg(fast_), &e);
+    if (fabsf(fast_.z) < 0.35f && fabsf(t) < 15 && (calStep_ == 4 || !(sidesSeen_ >> e & 1))) {
+      sampling_ = true;
+      sampleN_ = 0;
+      sampleStart_ = ms;
+      sampleSide_ = e;
+    }
+  }
+
+  if (sampling_ && (calKind_ == CAL_SIX || calKind_ == CAL_FLIP || calKind_ == CAL_SIDES)) {
     if (!still_) {
       sampleN_ = 0;  // start the average again
+      if (calKind_ == CAL_SIDES) sampling_ = false;  // it may come down on another side
     } else {
       if (sampleN_ == 0) {
         sumRaw_ = sumUp_ = Vec3(0, 0, 0);
@@ -121,12 +151,21 @@ void App::compute() {
   r.flat = fabsf(u.z) > 0.7f;
   if (r.flat) {
     // Screen down also works: the calibrated normal is simply reversed.
-    r.tilt = flatTilt(u, u.z > 0 ? cal.flat : cal.flat * -1);
+    Vec3 n = flatZeroed_ ? flatZero_ : cal.flat;
+    r.tilt = flatTilt(u, u.z > 0 ? n : n * -1);
   } else {
     int e;
     float t = edgeTilt(roll, &e);
-    r.edgeDeg = t - cal.edge[e];
+    r.edgeDeg = t - cal.edge[e] - edgeZero_;
   }
+  float step = settings.slope == SLOPE_DEG ? 0.1f : 0.05f;
+  bool rest = still_ && now_ - movedAt_ > 2500;
+  r.showTable = stTable_.update(r.fromTable, 0.1f, rest);
+  r.showBevel = 90 - r.showTable;
+  r.showX = stX_.update(r.tilt.x, step, rest);
+  r.showY = stY_.update(r.tilt.y, step, rest);
+  r.showTotal = stTotal_.update(r.tilt.total, step, rest);
+  r.showEdge = stEdge_.update(r.edgeDeg, step, rest);
   r.distValid = haveDist_ && now_ - distAt_ < 700;
   r.mm = distFilt_ + cal.distOffset + settings.bodyMm;
   if (r.mm < 0) r.mm = 0;
@@ -146,9 +185,19 @@ void App::compute() {
   }
 }
 
-void App::pictureTilt(float* x, float* y) const {
-  *x = reading().tilt.x;
-  *y = reading().tilt.y;
+int App::buttonCorner(Button b, int* side) const {
+  if (settings.screwSide < 0) {  // not told yet: along the bottom, A on the left
+    *side = 1;
+    return b == BTN_A ? 2 : 1;
+  }
+  *side = (rot_ - settings.screwSide) & 3;
+  return (*side + ((b == BTN_A) == settings.aUpper ? 0 : 1)) & 3;
+}
+
+void App::pictureTilt(float* x, float* y, bool steady) const {
+  const Reading& r = reading();
+  *x = steady ? r.showX : r.tilt.x;
+  *y = steady ? r.showY : r.tilt.y;
   for (int i = 0; i < rot_; i++) {
     float t = *x;
     *x = *y;
@@ -156,10 +205,12 @@ void App::pictureTilt(float* x, float* y) const {
   }
 }
 
-bool App::onTarget() const {
-  const Reading& r = reading();
-  return settings.targetOn && mode_ == MODE_ANGLE && imuOk && r.upright && !r.onTable &&
-         fabsf(r.bevel - settings.target) <= settings.tolerance + 1e-4f;
+// Jump straight to the average since the tool came to rest.
+void App::settle() {
+  if (stillN_ < 20) return;
+  up_ = stillSum_ * (1.0f / stillN_);
+  lag_ = Vec3(0, 0, 0);
+  compute();
 }
 
 bool App::dimmed() const {
@@ -188,8 +239,16 @@ void App::requestZero() {
   wake();
 }
 void App::clearZero() {
-  zeroed_ = false;
-  zeroRoll_ = 0;
+  if (mode_ != MODE_LEVEL) {
+    zeroed_ = false;
+    zeroRoll_ = 0;
+  } else if (live_.flat) {
+    flatZeroed_ = false;
+  } else {
+    edgeZeroed_ = false;
+    edgeZero_ = 0;
+  }
+  held_ = false;
   say("Zero cleared");
 }
 void App::toggleHold() {
@@ -220,7 +279,7 @@ void App::save() {
     rec.a = r.bevel;
     rec.flags = zeroed_;
   } else if (mode_ == MODE_LEVEL) {
-    rec.flags = r.flat;
+    rec.flags = (r.flat ? 1 : 0) | (zeroed() ? 2 : 0);
     rec.a = r.flat ? r.tilt.x : r.edgeDeg;
     rec.b = r.flat ? r.tilt.y : 0;
   } else {
@@ -259,7 +318,7 @@ void App::tick(uint32_t ms) {
         // far, because mute() cancels the press first.
         b.hinted = true;
         if (calKind_ == CAL_NONE)
-          say(i == BTN_A ? "Let go to save" : mode_ == MODE_ANGLE ? "Let go to clear zero" : "Let go to start setup", kTouchMaxMs);
+          say(i == BTN_A ? "Let go to save" : mode_ <= MODE_LEVEL ? "Let go to clear zero" : "Let go to start setup", kTouchMaxMs);
       }
     }
   }
@@ -279,10 +338,24 @@ void App::tick(uint32_t ms) {
     } else if (!needsStill || settled) {
       Pending p = pending_;
       pending_ = P_NONE;
+      if (needsStill) settle();
       if (p == P_ZERO) {
-        zeroRoll_ = rollDeg(up_);
-        zeroed_ = true;
-        compute();  // the screen itself says "Zeroed" while on the table
+        // Each screen keeps its own zero.
+        if (mode_ != MODE_LEVEL) {
+          zeroRoll_ = rollDeg(up_);
+          zeroed_ = true;  // the screen itself says "Zeroed" while on the table
+        } else if (live_.flat) {
+          Vec3 n = up_.unit();
+          flatZero_ = n.z > 0 ? n : n * -1;
+          flatZeroed_ = true;
+          say("Zeroed");
+        } else {
+          edgeZero_ += live_.edgeDeg;
+          edgeZeroed_ = true;
+          say("Zeroed");
+        }
+        stTable_ = stX_ = stY_ = stTotal_ = stEdge_ = Steady();
+        compute();
       } else {
         save();
       }
@@ -292,7 +365,24 @@ void App::tick(uint32_t ms) {
     }
   }
 
-  if (sampling_ && sampleN_ == 0 && ms - sampleStart_ > kSampleGiveUpMs) {
+  {
+    const Reading& r = reading();
+    float slack = settings.tolerance + (hit_ ? 0.05f : 1e-4f);  // no flicker at the limit
+    hit_ = settings.targetOn && mode_ == MODE_ANGLE && imuOk && r.upright && !r.onTable &&
+           fabsf(r.bevel - settings.target) <= slack;
+  }
+
+  // Ask once per power-on where the buttons are, so their labels can sit beside them.
+  if (settings.screwSide < 0 && !askedButtons_ && mode_ != MODE_PHONE && calKind_ == CAL_NONE && imuOk) {
+    askedButtons_ = true;
+    startCal(CAL_BUTTONS);
+  }
+  if (calKind_ == CAL_BUTTONS && ms - calAt_ > kAskMs) {
+    calKind_ = CAL_NONE;
+    say("Skipped. It is in the app under Setup", 4000);
+  }
+
+  if (sampling_ && calKind_ != CAL_SIDES && sampleN_ == 0 && ms - sampleStart_ > kSampleGiveUpMs) {
     sampling_ = false;
     say(calKind_ == CAL_DIST ? "No distance reading" : "Keep it still, then try again");
   } else if (sampling_ && calKind_ == CAL_DIST && ms - sampleStart_ > kSampleGiveUpMs) {
@@ -365,10 +455,22 @@ void App::shortPress(Button b) {
   bool wasDim = dimmed();
   wake();
   if (wasDim) return;  // the first press only wakes the screen
-  if (calKind_ != CAL_NONE) return b == BTN_A ? calCancel() : calNext();
+  if (calKind_ == CAL_BUTTONS) {
+    int e;
+    float t = edgeTilt(rollDeg(fast_), &e);
+    if (fabsf(fast_.z) > 0.6f || fabsf(t) > 30) return say("Stand it up, buttons on the right");
+    settings.screwSide = e;
+    settings.aUpper = b == BTN_A;
+    settingsDirty = true;
+    setRev_++;
+    calKind_ = CAL_NONE;
+    return say("Got it");
+  }
+  if (calKind_ != CAL_NONE) return b == BTN_B ? calNext() : calCanSkip() ? calSkip() : calCancel();
   if (b == BTN_A) return setMode((Mode)((mode_ + 1) % MODE_COUNT));
   switch (mode_) {
-    case MODE_ANGLE: return requestZero();
+    case MODE_ANGLE:
+    case MODE_LEVEL: return requestZero();
     case MODE_PHONE: phonePage2_ = !phonePage2_; return;
     default: return toggleHold();
   }
@@ -379,16 +481,18 @@ void App::longPress(Button b) {
   if (calKind_ != CAL_NONE) return;
   if (b == BTN_A) return requestSave();
   switch (mode_) {
-    case MODE_ANGLE: return clearZero();
-    case MODE_LEVEL: return startCal(CAL_FLIP);
+    case MODE_ANGLE:
+    case MODE_LEVEL: return clearZero();
     case MODE_DISTANCE: return startCal(CAL_DIST);
-    default: return startCal(CAL_SIX);
+    default: return startCal(CAL_SIDES);
   }
 }
 
 // ---------- calibration ----------
 
-int App::calSteps() const { return calKind_ == CAL_SIX ? 6 : calKind_ == CAL_FLIP ? 2 : 1; }
+int App::calSteps() const {
+  return calKind_ == CAL_SIX ? 6 : calKind_ == CAL_SIDES ? 5 : calKind_ == CAL_FLIP ? 2 : 1;
+}
 
 float App::calProgress() const {
   if (!sampling_ || sampleN_ == 0) return 0;
@@ -401,6 +505,13 @@ std::string App::calPrompt() const {
                               "Stand it with the TOP edge up",   "Stand it with the BOTTOM edge up",
                               "Lay it flat, screen UP",          "Lay it flat, screen DOWN"};
   if (calKind_ == CAL_SIX) return six[calStep_];
+  if (calKind_ == CAL_BUTTONS) return "Stand it with the buttons on the RIGHT, then touch the UPPER one";
+  if (calKind_ == CAL_SIDES) {
+    if (calStep_ == 0) return "Stand it on one side, on a flat surface, and let go";
+    if (calStep_ < 4) return "Give it a quarter turn clockwise and let go";
+    return turning_ ? "Now turn the screen away from you. Look again in 10 seconds"
+                    : "Last one: touch Ready, then turn the screen away from you";
+  }
   if (calKind_ == CAL_FLIP)
     return calStep_ == 0 ? "Set it on a flat surface, the way you will use it"
                          : "Turn it end for end on the same spot";
@@ -422,8 +533,11 @@ void App::startCal(CalKind k) {
   msg_[0] = 0;
   calKind_ = k;
   calStep_ = 0;
+  calAt_ = now_;
+  sidesSeen_ = 0;
+  turning_ = false;
   sampling_ = false;
-  if (k == CAL_FLIP) mode_ = MODE_LEVEL;
+  if (k == CAL_FLIP || k == CAL_SIDES) mode_ = MODE_LEVEL;
   if (k == CAL_DIST) mode_ = MODE_DISTANCE;
   wake();
 }
@@ -435,7 +549,13 @@ void App::calCancel() {
 }
 
 void App::calNext() {
-  if (calKind_ == CAL_NONE || sampling_) return;
+  if (calKind_ == CAL_NONE || calKind_ == CAL_BUTTONS || sampling_ || calAuto() || turning_) return;
+  if (calKind_ == CAL_SIDES) {
+    turning_ = true;
+    calAt_ = now_;
+    wake();
+    return;
+  }
   sampling_ = true;
   sampleN_ = 0;
   sampleStart_ = now_;
@@ -443,6 +563,28 @@ void App::calNext() {
   still_ = false;
   msg_[0] = 0;
   wake();
+}
+
+void App::calSkip() {
+  if (calCanSkip()) finishSides(false);
+}
+
+void App::finishSides(bool haveBack) {
+  AccelCal a = cal.accel;
+  float edge[4];
+  if (!solveSides(six_, haveBack ? &six_[4] : nullptr, sampleSide_, &a, edge))
+    return failCal("Sides did not match. Not changed");
+  cal.accel = a;
+  for (int q = 0; q < 4; q++) cal.edge[q] = edge[q];
+  cal.edgeDone = 15 | Calibration::kAllSides;
+  cal.flat = Vec3(0, 0, 1);  // was measured with the old sensor numbers
+  cal.flatDone = false;
+  calDirty = true;
+  zeroed_ = edgeZeroed_ = flatZeroed_ = false;
+  zeroRoll_ = edgeZero_ = 0;
+  haveUp_ = false;
+  calKind_ = CAL_NONE;
+  say("All sides calibrated", 6000);
 }
 
 void App::failCal(const char* why) {
@@ -476,11 +618,21 @@ void App::finishSample() {
     cal.edgeDone = 0;
     cal.flatDone = false;
     cal.sixDone = calDirty = true;
-    zeroed_ = false;
-    zeroRoll_ = 0;
+    zeroed_ = edgeZeroed_ = flatZeroed_ = false;
+    zeroRoll_ = edgeZero_ = 0;
     haveUp_ = false;
     calKind_ = CAL_NONE;
     return say("Sensor calibrated");
+  }
+  if (calKind_ == CAL_SIDES) {
+    if (calStep_ == 4) {
+      six_[4] = sumRaw_ * k;
+      return finishSides(true);
+    }
+    six_[sampleSide_] = sumRaw_ * k;
+    sidesSeen_ |= 1 << sampleSide_;
+    calStep_++;
+    return;
   }
   Vec3 u = (sumUp_ * k).unit();
   if (calStep_ == 0) {
@@ -497,6 +649,7 @@ void App::finishSample() {
     if (n.z < cosf(5 / kDeg)) return failCal("More than 5\xB0 off. Not changed");
     cal.flat = n;
     cal.flatDone = true;
+    flatZeroed_ = false;
   } else {
     int e1, e2;
     float t1 = edgeTilt(rollDeg(flip1_), &e1), t2 = edgeTilt(rollDeg(u), &e2);
@@ -505,6 +658,8 @@ void App::finishSample() {
     if (fabsf(off) > 5) return failCal("More than 5\xB0 off. Not changed");
     cal.edge[e1] = off;
     cal.edgeDone |= 1 << e1;
+    edgeZeroed_ = false;
+    edgeZero_ = 0;
   }
   calDirty = true;
   calKind_ = CAL_NONE;
@@ -574,6 +729,9 @@ std::string App::settingsJson() const {
   d["phoneSeen"] = settings.phoneSeen;
   d["flip"] = settings.flip;
   d["touch"] = settings.touch;
+  d["smooth"] = settings.smooth;
+  d["screwSide"] = settings.screwSide;
+  d["aUpper"] = settings.aUpper;
   d["touchLevel"] = settings.touchLevel;
   return dump(d);
 }
@@ -600,6 +758,9 @@ bool App::applySettings(const std::string& json) {
   flag("phoneSeen", s.phoneSeen);
   flag("flip", s.flip);
   flag("touch", s.touch);
+  flag("aUpper", s.aUpper);
+  num("smooth", 0, 2, s.smooth);
+  num("screwSide", -1, 3, s.screwSide);
   num("touchLevel", 3, 80, s.touchLevel);
   num("tolerance", 0.05f, 5, s.tolerance);
   num("target", 0, 90, s.target);
@@ -625,7 +786,7 @@ std::string App::stateJson() const {
   const Reading& r = reading();
   d["mode"] = kModes[mode_];
   d["held"] = held_;
-  d["zeroed"] = zeroed_;
+  d["zeroed"] = zeroed();
   d["still"] = still_;
   d["imu"] = imuOk;
   d["tof"] = tofOk;
@@ -634,6 +795,8 @@ std::string App::stateJson() const {
   a["upright"] = r.upright;
   a["fromTable"] = r2(r.fromTable);
   a["bevel"] = r2(r.bevel);
+  a["showTable"] = r2(r.showTable);
+  a["showBevel"] = r2(r.showBevel);
   a["onTable"] = r.onTable;
   a["onTarget"] = onTarget();
   auto l = d["level"].to<JsonObject>();
@@ -642,8 +805,12 @@ std::string App::stateJson() const {
   pictureTilt(&px, &py);
   l["x"] = r2(px);
   l["y"] = r2(py);
-  l["total"] = r2(r.tilt.total);
   l["edge"] = r2(r.edgeDeg);
+  pictureTilt(&px, &py, true);
+  l["showX"] = r2(px);
+  l["showY"] = r2(py);
+  l["showTotal"] = r2(r.showTotal);
+  l["showEdge"] = r2(r.showEdge);
   auto m = d["distance"].to<JsonObject>();
   m["valid"] = r.distValid;
   m["mm"] = roundf(r.mm);
@@ -654,8 +821,16 @@ std::string App::stateJson() const {
   c["busy"] = sampling_;
   c["progress"] = r2(calProgress());
   c["prompt"] = calPrompt();
+  c["auto"] = calAuto() || turning_;
+  c["skip"] = calCanSkip();
+  c["sidesDone"] = (bool)(cal.edgeDone & Calibration::kAllSides);
+  float lo = cal.edge[0], hi = lo;
+  for (float e : cal.edge) lo = fminf(lo, e), hi = fmaxf(hi, e);
+  c["sensorOff"] = roundf(hypotf(cal.accel.bias[0], cal.accel.bias[1]) * kDeg * 10) / 10;
+  c["caseOff"] = roundf((hi - lo) * 10) / 10;
+  c["buttonsDone"] = settings.screwSide >= 0;
   c["sensorDone"] = cal.sixDone;
-  c["levelDone"] = cal.flatDone || cal.edgeDone;
+  c["levelDone"] = cal.flatDone;
   c["distanceDone"] = cal.distDone;
   auto tp = d["touch"].to<JsonArray>();
   for (const Pad& p : pad_) tp.add(roundf(p.rise));
@@ -683,7 +858,8 @@ std::string App::historyJson() const {
       o["bevel"] = r2(r.a);
       o["zeroed"] = (bool)r.flags;
     } else if (r.mode == MODE_LEVEL) {
-      o["flat"] = (bool)r.flags;
+      o["flat"] = (bool)(r.flags & 1);
+      o["zeroed"] = (bool)(r.flags & 2);
       o["x"] = r2(r.a);
       o["y"] = r2(r.b);
     } else {
@@ -750,11 +926,12 @@ ApiReply App::handleApi(const std::string& method, const std::string& path, cons
     if (c == "calibrate") {
       const char* k = d["kind"] | "";
       int i = 1;
-      while (i < 4 && strcmp(k, kCals[i])) i++;
-      if (i == 4) return err(400, "Unknown calibration");
+      while (i < CAL_COUNT && strcmp(k, kCals[i])) i++;
+      if (i == CAL_COUNT) return err(400, "Unknown calibration");
       startCal((CalKind)i);
     } else if (c == "next") calNext();
     else if (c == "cancel") calCancel();
+    else if (c == "skip") calSkip();
     else if (busy) return err(409, "Finish or cancel the calibration first");
     else if (c == "mode") {
       const char* k = d["mode"] | "";
@@ -763,7 +940,7 @@ ApiReply App::handleApi(const std::string& method, const std::string& path, cons
       if (i == MODE_COUNT) return err(400, "Unknown mode");
       setMode((Mode)i);
     } else if (c == "zero") {
-      if (mode_ != MODE_ANGLE) setMode(MODE_ANGLE);
+      if (mode_ > MODE_LEVEL) return err(400, "This screen has no zero");
       requestZero();
     } else if (c == "clearZero") clearZero();
     else if (c == "hold") toggleHold();
